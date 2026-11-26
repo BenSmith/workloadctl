@@ -1090,9 +1090,13 @@ keep-id, and `keep-id:uid=0,gid=0`.
 
 ### What it answers
 
-- **Premise:** as the workload user, the same CDI device under
-  `--userns=keep-id` fails to start, and its `config.json` carries `idmap`.
-  Without this row the fix is a preference.
+- **Premise, reported rather than asserted:** as the workload user, the
+  same CDI device under `--userns=keep-id`. The last line says whether it
+  failed on an `idmap` (the default namespace is needed) or started without
+  one (this podman would run keep-id). The premise is a property of podman,
+  so a podman without the idmap changes the verdict, not the exit code. The
+  row fails only when the probe contradicts itself: it fails without an
+  `idmap`, or starts with one.
 - **Wiring, read from systemd's parsed state:** the guard runs before
   `podman system migrate`; the unit is ordered after
   `nvidia-cdi-refresh.service` and requires no NVIDIA unit.

@@ -35,6 +35,7 @@ DUMMY_TEXT = "cdi-rig-dummy\n"
 MARK = "CDI-RIG-RESULT "
 GUARD = "/usr/libexec/workloadctl/workload-cdi-subids"
 RESULTS = []
+PREMISE = []  # the keep-id probe's verdict, reported beside the rows
 
 
 @dataclass(frozen=True)
@@ -234,20 +235,29 @@ def default_arm(arm, offset):
     record("the first process opens a root:video 0660 card by keep-groups",
            res["card_first"] == "ok", f"{res['card']}: {res['card_first']}")
 
-    # The premise: the same device under keep-id fails on the idmap.
+    # The premise is a fact about this podman, not about workloadctl: it is
+    # reported, and only a probe that contradicts itself fails.
     print("\n== premise: keep-id + the CDI device", flush=True)
     bug = "rig-cdi-keepid"
     as_user(user, uid, ["podman", "rm", "-f", bug])
     r = as_user(user, uid, ["podman", "run", "--name", bug, "--userns=keep-id",
                             "--device=nvidia.com/gpu=all", IMAGE, "true"])
     out = (r.stdout + r.stderr).strip()
-    record("keep-id + CDI device fails to start", r.returncode != 0,
-           out[-400:])
     bug_cfg = config_json(user, uid, bug)
-    record("its config.json carries idmap on the CDI mount",
-           bug_cfg is not None and "idmap" in bug_cfg,
-           "no config.json" if bug_cfg is None else "")
     as_user(user, uid, ["podman", "rm", "-f", bug])
+    idmapped = bug_cfg is not None and "idmap" in bug_cfg
+    failed = r.returncode != 0
+    record("the keep-id probe is consistent: it fails exactly when its "
+           "config.json idmaps the CDI mount",
+           bug_cfg is not None and failed == idmapped,
+           f"rc={r.returncode}, idmap={idmapped}, "
+           + ("no config.json" if bug_cfg is None else out[-400:]))
+    PREMISE.append(
+        "holds: keep-id + CDI fails on the idmap, so the default namespace "
+        "is needed" if failed and idmapped else
+        "does not hold: keep-id + CDI starts with no idmap, so this podman "
+        "would run keep-id; the default namespace still works"
+        if not failed and not idmapped else "unknown (see the row above)")
 
     print("\n== guard: an extra subgid line", flush=True)
     run(["systemctl", "stop", unit], timeout=120)
@@ -336,6 +346,8 @@ def main():
         run(["rm", "-rf", str(DUMMY_DIR)])
 
     print(f"\n{sum(RESULTS)}/{len(RESULTS)} rows passed")
+    podman = run(["podman", "--version"]).stdout.strip()
+    print(f"premise ({podman}): {PREMISE[0] if PREMISE else 'not reached'}")
     sys.exit(0 if all(RESULTS) else 1)
 
 
