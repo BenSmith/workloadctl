@@ -58,11 +58,11 @@ BROKER_BIN = "/usr/libexec/moatery/moat-broker"
 class VmCredential(NamedTuple):
     """One [[vm.network.credential]] block, normalised.
 
-    `placeholder` and `env` are properties OF THE CREDENTIAL, not of the policy
-    entry that selects it, and that is the whole reason this table exists rather
-    than two more keys on the entry. Stated on the entry, each would need an
-    "entries naming the same credential must agree" rule, and there would be two
-    of them; stated here, each is stated once and the rule is unwritable.
+    `placeholder` and `env` are properties OF THE CREDENTIAL, not of the rule
+    that selects it, and that is the whole reason this table exists rather
+    than two more keys on the rule. Stated on the rule, each would need a
+    "rules naming the same credential must agree" check, and there would be two
+    of them; stated here, each is stated once and the check is unwritable.
 
     `name` is the credstore name, and `env` is the guest variable the placeholder
     is seeded into. They are separate keys on purpose: collapsing them would bind
@@ -70,7 +70,7 @@ class VmCredential(NamedTuple):
     its variable would force a re-seal.
 
     `auth_header` and `auth_format` are the provider's HTTP convention, and they
-    are here rather than on the policy entry for the same reason: a credential
+    are here rather than on the rule for the same reason: a credential
     is minted for one provider, and docs/manual/06-networking.md documents them
     per provider beside the key. Both are OPTIONAL and default to
     the broker's own (`x-api-key`, `{secret}`), which is the Anthropic
@@ -252,19 +252,15 @@ def broker_command(name: str, uid: int, hosts, credentials) -> list[str]:
         "--listen", f"{broker_listen_address(uid)}:{BROKER_INSTANCE_PORT}",
         "--caller-uid", str(uid),
     ]
-    # ONE FLAG PER HOST, not per policy entry. Splitting a host's rules
-    # across entries -- `/v1/*` for GET, `/v2/*` for POST, one credential --
-    # is the ordinary way to write a policy, and it validates: the only per-host
-    # credential rule refuses entries that disagree about WHICH credential.
-    # Rendered per entry, the old document held one host's table twice,
-    # which TOML refused outright, so the broker exited at start and every
-    # brokered request 502'd on a workload whose config `validate` had just
-    # called clean. The broker refuses a repeated host for the same reason
-    # (the two spellings rule), so this collapse is what keeps it starting.
+    # ONE FLAG PER HOST, not per rule. Several keyed rules for one host
+    # (`POST /v1/*` and `GET *`, one credential) are the ordinary way to
+    # write one, and the broker refuses a repeated host, so the collapse is
+    # what keeps it starting. It is sound because moatery's loader refuses a
+    # credential on a host pattern and two credentials for one host.
     #
-    # Collapsing on the host is sound because a credentialed host is always a
-    # literal (a wildcard selecting a credential is a validation error) and
-    # two entries for one host cannot name different credentials (also one).
+    # The id after `=` is the one the inspector's document names on each
+    # keyed rule (egress_policy.render_rules), so the credential the
+    # inspector asks for is the one this instance holds for the host.
     seen_hosts: list[str] = []
     selected: list[str] = []
     for host, credential in hosts:
@@ -273,7 +269,7 @@ def broker_command(name: str, uid: int, hosts, credentials) -> list[str]:
         seen_hosts.append(host)
         _path, cred_id = broker_credential(name, credential)
         # https://<host> and no path, on the broker's side: the upstream is
-        # the host the policy authorised and nothing else, so the flag
+        # the host a keyed rule names and nothing else, so the flag
         # names the host and the broker supplies the scheme and the port.
         cmd += ["--host", f"{host}={cred_id}"]
         if credential not in selected:
@@ -301,7 +297,7 @@ def broker_command(name: str, uid: int, hosts, credentials) -> list[str]:
 
 
 def _credential_named(credentials, credential: str):
-    """The declared block a policy entry's `credential` selects, or None.
+    """The declared block a rule's `credential` selects, or None.
 
     Returns the whole block rather than one field: the command needs three
     of them, and three lookups walking the same list is how one of them

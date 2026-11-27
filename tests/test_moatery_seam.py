@@ -309,6 +309,54 @@ class TestTheDocumentIsTheOneMoateryReads(unittest.TestCase):
             self._load({**doc, "http2": []})
 
 
+class TestTheInspectorNamesTheBrokersCredential(unittest.TestCase):
+    """The credential a keyed rule names, as the inspector loads it, is the
+    id after `=` in that host's `--host`: the inspector sends it as
+    `Moat-Credential`, and the broker refuses any id but the one it holds
+    for the host, so a mismatch is a 403 on a config `validate` passes."""
+
+    RULES = [
+        {"method": "POST", "host": "api.example.com", "path": "/v1/*",
+         "action": "allow", "credential": "tok"},
+        {"method": "GET", "host": "api.example.com", "path": "*",
+         "action": "allow", "credential": "tok"},
+        {"method": "*", "host": "other.example.com", "path": "*",
+         "action": "allow", "credential": "key"},
+    ]
+    CREDENTIALS = [
+        {"name": "tok", "placeholder": "p-tok", "env": "TOK"},
+        {"name": "key", "placeholder": "p-key", "env": "KEY"},
+    ]
+
+    def _broker_hosts(self, cmd):
+        return dict(cmd[i + 1].split("=", 1)
+                    for i in range(len(cmd)) if cmd[i] == "--host")
+
+    def test_both_substrates(self):
+        from broker_config import container_broker_command, vm_broker_command
+        from egress_policy import container_inspect_policy, vm_inspect_policy
+        from moatery.inspect_policy import policy_from_document
+        net = {"rule": self.RULES, "credential": self.CREDENTIALS}
+        cases = {
+            "vm": (vm_inspect_policy, vm_broker_command,
+                   {"workload": {"name": "web"},
+                    "vm": {"network": {"egress": "filtered", **net}}}),
+            "container": (container_inspect_policy, container_broker_command,
+                          {"workload": {"name": "web"},
+                           "network": {"egress": "filtered", **net}}),
+        }
+        for substrate, (render, command, config) in cases.items():
+            with self.subTest(substrate):
+                section = (config["vm"]["network"] if substrate == "vm"
+                           else config["network"])
+                inspected = dict(policy_from_document(
+                    render("web", section)).credentials)
+                brokered = self._broker_hosts(command(config, 10004))
+                self.assertEqual(set(inspected),
+                                 {"api.example.com", "other.example.com"})
+                self.assertEqual(inspected, brokered)
+
+
 class TestTheGeneratorHandsMoateryItsFlags(unittest.TestCase):
 
     def test_the_inspector_is_handed_every_value(self):
