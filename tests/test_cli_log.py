@@ -158,5 +158,37 @@ class EmitResultTest(unittest.TestCase):
         self.assertEqual(payload["workloads"], [{"workload": "a", "result": "failed"}])
 
 
+class CliLogOrderingTest(unittest.TestCase):
+    """A failure lands after the stdout it is about, even when stdout is a
+    buffered pipe and stderr is not."""
+
+    def setUp(self):
+        self.addCleanup(cli_log.reset)
+        cli_log.reset()
+
+    def test_error_flushes_buffered_stdout_first(self):
+        seen = []
+
+        class Buffered(io.StringIO):
+            def write(self, s):
+                self.pending = getattr(self, "pending", "") + s
+                return len(s)
+
+            def flush(self):
+                if getattr(self, "pending", ""):
+                    seen.append(("out", self.pending))
+                    self.pending = ""
+
+        class Unbuffered(io.StringIO):
+            def write(self, s):
+                seen.append(("err", s))
+                return len(s)
+
+        with redirect_stdout(Buffered()), redirect_stderr(Unbuffered()):
+            print("the report")
+            cli_log.error("failed validation")
+        self.assertEqual([k for k, _ in seen], ["out", "err"])
+
+
 if __name__ == "__main__":
     unittest.main()

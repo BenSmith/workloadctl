@@ -56,6 +56,10 @@ class _StdStreamHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             stream = getattr(sys, self._stream_name)
+            if self._stream_name == "stderr":
+                # A report print()ed to a piped stdout is still buffered; a
+                # failure about it must not land above it.
+                sys.stdout.flush()
             stream.write(self.format(record) + "\n")
             stream.flush()
         except Exception:  # pragma: no cover - logging's own error path

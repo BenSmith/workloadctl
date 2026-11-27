@@ -3004,6 +3004,24 @@ class TestContainerFilterElements(unittest.TestCase):
             container_allow_resolve(entry)
         self.assertIn("does not resolve", str(cm.exception))
 
+    def test_host_entry_arms_every_resolved_address_once(self):
+        """Every address the name resolves to is armed, both families, in
+        resolver order; getaddrinfo's repeats collapse."""
+        infos = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", 0)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "",
+             ("2001:db8::10", 0, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.11", 0)),
+        ]
+        entry = ContainerAllowEntry(host="api.example.test", address=None,
+                                    port=443, reason="x")
+        with patch("socket.getaddrinfo", return_value=infos) as gai:
+            got = container_allow_resolve(entry)
+        self.assertEqual(gai.call_args.args[0], "api.example.test")
+        self.assertEqual([str(a) for a in got],
+                         ["192.0.2.10", "2001:db8::10", "192.0.2.11"])
+
     def test_filter_elements_splits_by_family_and_carries_uid(self):
         allow = [ContainerAllowEntry(host=None, address="10.0.0.5", port=8080,
                                      reason="db")]
