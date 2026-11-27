@@ -38,6 +38,7 @@ from broker_config import (
 from credential_entries import broker_credential
 from workload_addr import BROKER_INSTANCE_PORT, UID_MIN, broker_listen_address
 from container_validate import validate_container_network
+from tests import rule
 from tests.test_broker import flags_of
 
 
@@ -48,10 +49,9 @@ CREDENTIAL = {"name": "example-token",
 
 def cred_net(**over):
     net = {
-        "hosts": ["api.example.test"],
         "ca_delivery": "env",
         "credential": [dict(CREDENTIAL)],
-        "policy": [{"host": "api.example.test", "credential": "example-token"}],
+        "rule": [rule("api.example.test", "example-token")],
     }
     net.update(over)
     return net
@@ -68,7 +68,6 @@ CRED_TOML = """\
 name = "{name}"
 {extra}
 [network]
-hosts = ["api.example.test"]
 ca_delivery = "env"
 
 [[network.credential]]
@@ -76,8 +75,11 @@ name = "example-token"
 placeholder = "sk-000000PLACEHOLDER"
 env = "EXAMPLE_API_KEY"
 
-[[network.policy]]
+[[network.rule]]
+method = "*"
 host = "api.example.test"
+path = "*"
+action = "allow"
 credential = "example-token"
 """
 
@@ -120,7 +122,7 @@ class TestUsesCredentials(unittest.TestCase):
     def test_no_credential_block_means_no_instance(self):
         config = cred_config()
         config["network"].pop("credential")
-        config["network"]["policy"] = [{"host": "api.example.test"}]
+        config["network"]["rule"] = [rule("api.example.test")]
         self.assertFalse(container_uses_credentials(config))
 
     def test_no_network_table_at_all_means_no_instance(self):
@@ -155,21 +157,20 @@ class TestValidationRefusesWhatCannotBeBrokered(unittest.TestCase):
 
     def test_a_credential_no_block_declares_is_refused(self):
         errors = self._errors(
-            policy=[{"host": "api.example.test", "credential": "absent"}])
+            rule=[rule("api.example.test", "absent")])
         self.assertTrue(any("absent" in e and "declares" in e for e in errors),
                         errors)
 
     def test_a_wildcard_carrying_a_credential_is_refused(self):
         errors = self._errors(
-            hosts=["*.example.test"],
-            policy=[{"host": "*.example.test", "credential": "example-token"}])
+            rule=[rule("*.example.test", "example-token")])
         self.assertTrue(
-            any("exact host" in e for e in errors), errors)
+            any("is a pattern" in e for e in errors), errors)
 
     def test_a_credential_nothing_selects_is_refused(self):
-        errors = self._errors(policy=[{"host": "api.example.test"}])
+        errors = self._errors(rule=[rule("api.example.test")])
         self.assertTrue(
-            any("example-token" in e and "selects it" in e for e in errors),
+            any("example-token" in e and "names it" in e for e in errors),
             errors)
 
     def test_host_mode_names_credential_among_the_conflicts(self):
@@ -199,10 +200,9 @@ class TestTheCommandIsTheVmCommand(unittest.TestCase):
     def _vm_equivalent(self, name="capp"):
         return {"workload": {"name": name},
                 "vm": {"network": {"egress": "filtered",
-                                   "hosts": ["api.example.test"],
                                    "credential": [dict(CREDENTIAL)],
-                                   "policy": [{"host": "api.example.test",
-                                               "credential": "example-token"}]}}}
+                                   "rule": [rule("api.example.test",
+                                                 "example-token")]}}}
 
     def test_the_two_substrates_build_the_same_argv(self):
         uid = UID_MIN + 3
@@ -217,18 +217,16 @@ class TestTheCommandIsTheVmCommand(unittest.TestCase):
         self.assertEqual(flags["--caller-uid"], [str(uid)])
         self.assertNotIn("127.0.0.1", flags["--listen"][0])
 
-    def test_two_policy_entries_for_one_host_emit_one_flag(self):
+    def test_two_rules_for_one_host_emit_one_flag(self):
         """which was a file that TOML refused: split a host's rules
         across entries -- the ordinary way to write a method/path policy --
         and a per-entry render emitted the same table twice, so the broker
         exited at start and every brokered request 502'd on a config
         `validate` just called clean. The broker refuses a repeated --host
         too, so the collapse is still what keeps it starting."""
-        config = cred_config(policy=[
-            {"host": "api.example.test", "methods": ["GET"],
-             "paths": ["/v1/*"], "credential": "example-token"},
-            {"host": "api.example.test", "methods": ["POST"],
-             "paths": ["/v2/*"], "credential": "example-token"},
+        config = cred_config(rule=[
+            rule("api.example.test", "example-token", "GET", "/v1/*"),
+            rule("api.example.test", "example-token", "POST", "/v2/*"),
         ])
         flags = flags_of(container_broker_command(config, UID_MIN + 3))
         self.assertEqual([v.split("=")[0] for v in flags["--host"]],
@@ -258,9 +256,8 @@ class TestTheCommandIsTheVmCommand(unittest.TestCase):
         """A host the container reaches carrying whatever it holds is not the
         broker's business, and a row for it would authorise material there."""
         config = cred_config(
-            hosts=["api.example.test", "plain.example.test"],
-            policy=[{"host": "api.example.test", "credential": "example-token"},
-                    {"host": "plain.example.test"}])
+            rule=[rule("api.example.test", "example-token"),
+                  rule("plain.example.test")])
         self.assertEqual(container_broker_hosts(config),
                          [("api.example.test", "example-token")])
 
@@ -337,7 +334,13 @@ class TestTheGeneratedUnit(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["api.example.test"]
+
+            [[network.rule]]
+            method = "*"
+            host = "api.example.test"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = run_generator(self.config_dir, self.services_dir,
                                self.sysusers_dir)
@@ -354,7 +357,13 @@ class TestTheGeneratedUnit(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["api.example.test"]
+
+            [[network.rule]]
+            method = "*"
+            host = "api.example.test"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = run_generator(self.config_dir, self.services_dir,
                                self.sysusers_dir)
@@ -415,7 +424,6 @@ class TestTheGeneratedUnit(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["a.example.test", "b.example.test"]
             ca_delivery = "env"
 
             [[network.credential]]
@@ -423,12 +431,18 @@ class TestTheGeneratedUnit(unittest.TestCase):
             placeholder = "sk-000000PLACEHOLDER"
             env = "EXAMPLE_API_KEY"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "*"
             host = "a.example.test"
+            path = "*"
+            action = "allow"
             credential = "example-token"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "*"
             host = "b.example.test"
+            path = "*"
+            action = "allow"
             credential = "example-token"
             """)
         result = run_generator(self.config_dir, self.services_dir,
@@ -478,9 +492,8 @@ class TestTheUpstreamAllowlist(unittest.TestCase):
     @patch("socket.getaddrinfo", side_effect=socket.gaierror)
     def test_an_uncredentialed_host_is_not_allowlisted(self, _getaddrinfo):
         config = cred_config(
-            hosts=["api.example.test", "plain.example.test"],
-            policy=[{"host": "api.example.test", "credential": "example-token"},
-                    {"host": "plain.example.test"}])
+            rule=[rule("api.example.test", "example-token"),
+                  rule("plain.example.test")])
         self.assertEqual(container_broker_upstream_addresses(config), [])
 
 
@@ -527,7 +540,13 @@ class TestThePlaceholderSeed(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["api.example.test"]
+
+            [[network.rule]]
+            method = "*"
+            host = "api.example.test"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = run_generator(self.config_dir, self.services_dir,
                                self.sysusers_dir)
@@ -586,7 +605,13 @@ name = "capp"
 image = "docker.io/library/nginx:latest"
 
 [network]
-hosts = ["api.example.test"]
+
+[[network.rule]]
+method = "*"
+host = "api.example.test"
+path = "*"
+action = "splice"
+reason = "fixture"
 """)
         self.assertFalse(entry.emitted)
 

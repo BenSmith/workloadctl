@@ -605,10 +605,6 @@ def toml_for(arm):
         # dials it, so an instance for an unfiltered VM would hold decrypted
         # material for a path that does not exist, and validation refuses it.
         'egress = "filtered"',
-        # No `hosts`. PROVIDER is governed by its [[vm.network.policy]] entry
-        # ALONE -- a host with any matching policy entry is not consulted
-        # against `hosts` -- so listing it as well would prove nothing and
-        # would leave a second explanation for a request that got through.
         "",
         # Every [vm.network] scalar is above this line: the tables below end
         # that section and TOML will not let it be reopened, so a scalar written
@@ -626,24 +622,26 @@ def toml_for(arm):
         lines.append(f'auth_format = "{arm.auth_format}"')
     lines += [
         "",
-        # TWO ENTRIES FOR ONE HOST, sharing one credential, which is the
+        # TWO RULES FOR ONE HOST, sharing one credential, which is the
         # ordinary way to vary methods by path -- and which rendered the host's
         # broker table TWICE until the render collapsed on the host. TOML
         # refuses a table declared twice, so the broker exited at start and
         # every brokered request 502'd, on a config `validate` had just called
         # clean. Written here on purpose: the shape is only covered on hardware
         # if a rig actually deploys it.
-        "[[vm.network.policy]]",
+        "[[vm.network.rule]]",
+        'method     = "GET"',
         f'host       = "{PROVIDER}"',
+        'path       = "/v1/*"',
+        'action     = "allow"',
         f'credential = "{arm.credential}"',
-        'methods    = ["GET"]',
-        'paths      = ["/v1/*"]',
         "",
-        "[[vm.network.policy]]",
+        "[[vm.network.rule]]",
+        'method     = "POST"',
         f'host       = "{PROVIDER}"',
+        'path       = "/v2/*"',
+        'action     = "allow"',
         f'credential = "{arm.credential}"',
-        'methods    = ["POST"]',
-        'paths      = ["/v2/*"]',
         "",
         # NO [[vm.network.internal]] ENTRY, AND THAT IS AN ASSERTION.
         #

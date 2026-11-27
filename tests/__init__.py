@@ -22,6 +22,7 @@ has not installed it.
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -141,3 +142,29 @@ def assert_bare_refusal(case, response, status, phrase):
     case.assertIn(b"date", names)
     case.assertNotIn(b"server", names)
     case.assertEqual(body, f"{phrase}\n".encode())
+
+
+def rule(host, credential=None, method="*", path="*", action="allow",
+         **extra):
+    """One `[[network.rule]]` table as a dict: an allow for every request
+    to `host` unless told otherwise, keyed when `credential` is named."""
+    out = {"method": method, "host": host, "path": path, "action": action}
+    if credential is not None:
+        out["credential"] = credential
+    out.update(extra)
+    return out
+
+
+def rule_toml(table, host, credential=None, method="*", path="*",
+              action="allow", **extra):
+    """rule() as TOML text, under `[[<table>.rule]]`."""
+    lines = [f"[[{table}.rule]]"]
+    for key, value in rule(host, credential, method, path, action,
+                           **extra).items():
+        lines.append(f"{key} = {json.dumps(value)}")
+    return "\n".join(lines) + "\n"
+
+
+def splice(host, reason="fixture"):
+    """rule() for a splice of every request to `host`."""
+    return rule(host, action="splice", reason=reason)

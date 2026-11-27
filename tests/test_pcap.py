@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from tests import load_script
+from tests import load_script, splice
 
 from pcap import (
     CT_MARK_MASK, CT_MARK_TAG, CT_MARK_UID_MASK, DIRECTION_DEFAULT,
@@ -58,13 +58,13 @@ def container_config(name="web", uid=10004, mode="pasta", containers=None,
     """`mode` is the [network] mode; `topology` is workload.mode
     (single|pod|bridge), which is what decides namespace sharing.
 
-    `hosts` is a [network].hosts allowlist, which is one of the three triggers
-    that make a container inspected -- and inspection is what decides whether
-    the host vantage shows a redirect."""
+    `hosts` become [[network.rule]] splices, a trigger that makes a
+    container inspected -- and inspection is what decides whether the host
+    vantage shows a redirect."""
     names = containers or [name]
     net = {"mode": mode}
     if hosts is not None:
-        net["hosts"] = list(hosts)
+        net["rule"] = [splice(h) for h in hosts]
     return SimpleNamespace(
         name=name, uid=uid, is_vm=False, vm_bridge=None, vm_network={},
         config={"network": net},

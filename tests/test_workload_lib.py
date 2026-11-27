@@ -14,6 +14,8 @@ import unittest
 import warnings
 from pathlib import Path
 from unittest.mock import patch
+from tests import rule, splice
+from credential_entries import broker_credential
 
 # Add lib to path for imports
 
@@ -25,28 +27,25 @@ import workload_lib
 import vm_validate
 from config_parser import (
     infer_workload_mode,
+    parse_rules,
     parse_volume_spec,
     WORKLOADS_BASE,
 )
 from container_network_config import (
     container_allow_entries,
     container_allow_resolve,
-    container_allowed_hosts,
     container_ca_delivery,
     container_ca_mount_path,
     container_credential_entries,
     container_effective_tls_mode,
     container_internal_entries,
-    container_policy_entries,
     container_runs_on_host_network,
-    container_splice_entries,
     container_tls_mode,
     container_tls_reason,
     container_uses_inspect,
     ContainerAllowEntry,
     ContainerCredential,
     ContainerHostReasonEntry,
-    ContainerPolicyEntry,
 )
 from workload_lib import (
     USERNAME_PREFIX, MAX_NAME_LENGTH, GENERATOR_OWNED_DIRECTIVES,
@@ -73,6 +72,9 @@ from secrets_template import (
     substitute_template,
 )
 
+
+
+PYPI_SPLICE = splice("*.pypi.org")
 
 class TestSystemdModeValidation(unittest.TestCase):
     """validate must refuse what the generator refuses to render."""
@@ -105,7 +107,7 @@ class TestFilteredImageNameValidation(unittest.TestCase):
     """A filtered container's image is fetched by skopeo and loaded under its
     name (lib/image_fetch.py)."""
 
-    NET = {"hosts": ["pypi.org"]}
+    NET = {"rule": [splice("pypi.org")]}
 
     def _errs(self, config):
         return [e for e in validate_workload_config(config) if ".image" in e]
@@ -2346,30 +2348,24 @@ class TestReplaceFileAtomically(unittest.TestCase):
         self.assertEqual(self.path.read_text(), "new\n")
 
 
-class TestContainerNetworkPolicyCredentialParsing(unittest.TestCase):
-    """Shape-tolerant parsing -- validation is a separate, not-yet-written
-    function; these tests only lock the parse."""
+class TestRuleParsing(unittest.TestCase):
+    """Shape-tolerant parsing; validation is moatery's loader's."""
 
-    def test_policy_entry_defaults(self):
-        entries = container_policy_entries({"policy": [{"host": "api.example.com"}]})
-        self.assertEqual(entries, [ContainerPolicyEntry(
-            host="api.example.com", methods=None, paths=None, credential=None)])
+    def test_a_rule_is_kept_as_written(self):
+        """Not coerced: validation reports moatery's refusal of the values
+        the file holds, not of a tidied copy."""
+        entry, = parse_rules({"rule": [rule(" API.example.com ", method="post")]})
+        self.assertEqual(entry.host, " API.example.com ")
+        self.assertEqual(entry.method, "post")
+        self.assertIsNone(entry.status)
 
-    def test_policy_methods_uppercased_paths_not(self):
-        entries = container_policy_entries({"policy": [{
-            "host": "api.example.com", "methods": ["post"], "paths": ["/v1/Messages"],
-            "credential": "anthropic",
-        }]})
-        self.assertEqual(entries[0].methods, ("POST",))
-        self.assertEqual(entries[0].paths, ("/v1/Messages",))
-        self.assertEqual(entries[0].credential, "anthropic")
+    def test_an_entry_that_is_not_a_table_is_skipped(self):
+        self.assertEqual(parse_rules({"rule": ["a.example", rule("b.example")]}),
+                         parse_rules({"rule": [rule("b.example")]}))
 
-    def test_policy_entry_missing_host_is_skipped(self):
-        self.assertEqual(container_policy_entries({"policy": [{"methods": ["GET"]}]}), [])
-
-    def test_policy_non_list_is_empty(self):
-        self.assertEqual(container_policy_entries({"policy": "oops"}), [])
-        self.assertEqual(container_policy_entries({}), [])
+    def test_a_non_list_is_empty(self):
+        self.assertEqual(parse_rules({"rule": "oops"}), [])
+        self.assertEqual(parse_rules({}), [])
 
     def test_credential_entry_round_trips_optional_auth_fields(self):
         creds = container_credential_entries({"credential": [{
@@ -2386,11 +2382,6 @@ class TestContainerNetworkPolicyCredentialParsing(unittest.TestCase):
 
 
 class TestContainerNetworkScalarParsing(unittest.TestCase):
-    def test_hosts_filters_non_strings_and_defaults_empty(self):
-        self.assertEqual(container_allowed_hosts({"hosts": ["*.pypi.org", 5, ""]}),
-                          ["*.pypi.org"])
-        self.assertEqual(container_allowed_hosts({}), [])
-
     def test_tls_is_not_defaulted(self):
         """Effective tls is computed by validate_container_network(), not here."""
         self.assertIsNone(container_tls_mode({}))
@@ -2432,16 +2423,10 @@ class TestContainerNetworkArrayParsing(unittest.TestCase):
         ]})
         self.assertIsNone(entries[0].port)
 
-    def test_internal_and_splice_entries_keep_reason(self):
-        net = {
-            "internal": [{"host": "nas.lan", "reason": "backup share"}],
-            "splice": [{"host": "pinned.example.com", "reason": "cert pinning"}],
-        }
+    def test_internal_entries_keep_reason(self):
+        net = {"internal": [{"host": "nas.lan", "reason": "backup share"}]}
         self.assertEqual(container_internal_entries(net),
                           [ContainerHostReasonEntry(host="nas.lan", reason="backup share")])
-        self.assertEqual(container_splice_entries(net),
-                          [ContainerHostReasonEntry(host="pinned.example.com",
-                                                     reason="cert pinning")])
 
     def test_internal_entry_missing_host_is_skipped(self):
         self.assertEqual(container_internal_entries({"internal": [{"reason": "x"}]}), [])
@@ -2449,21 +2434,38 @@ class TestContainerNetworkArrayParsing(unittest.TestCase):
     def test_arrays_non_list_is_empty(self):
         self.assertEqual(container_allow_entries({"allow": "oops"}), [])
         self.assertEqual(container_internal_entries({"internal": "oops"}), [])
-        self.assertEqual(container_splice_entries({"splice": "oops"}), [])
 
 
 class TestContainerEffectiveTlsMode(unittest.TestCase):
-    def test_no_policy_is_splice(self):
-        self.assertEqual(container_effective_tls_mode({"hosts": ["a.com"]}), "splice")
+    SPLICE = rule("a.com", action="splice", reason="pinned")
 
-    def test_policy_present_is_inspect(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com"}]}
+    def test_only_splices_is_splice(self):
+        self.assertEqual(container_effective_tls_mode({"rule": [self.SPLICE]}),
+                         "splice")
+
+    def test_a_whole_host_block_needs_nothing_decrypted(self):
+        net = {"rule": [self.SPLICE, rule("b.com", action="block")]}
+        self.assertEqual(container_effective_tls_mode(net), "splice")
+
+    def test_an_allow_is_inspect(self):
+        net = {"rule": [self.SPLICE, rule("b.com")]}
         self.assertEqual(container_effective_tls_mode(net), "inspect")
 
+    def test_a_block_with_a_status_is_inspect(self):
+        """Its answer is an HTTP response, so the request is read."""
+        net = {"rule": [rule("b.com", action="block", status=451)]}
+        self.assertEqual(container_effective_tls_mode(net), "inspect")
+
+    def test_a_default_other_than_a_bare_block_is_inspect(self):
+        for default in ({"action": "allow"}, {"action": "block", "status": 404}):
+            with self.subTest(default=default):
+                net = {"rule": [self.SPLICE], "default": default}
+                self.assertEqual(container_effective_tls_mode(net), "inspect")
+
     def test_explicit_tls_wins_either_direction(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com"}], "tls": "splice"}
+        net = {"rule": [rule("a.com")], "tls": "splice"}
         self.assertEqual(container_effective_tls_mode(net), "splice")
-        net = {"hosts": ["a.com"], "tls": "inspect"}
+        net = {"rule": [self.SPLICE], "tls": "inspect"}
         self.assertEqual(container_effective_tls_mode(net), "inspect")
 
 
@@ -2479,8 +2481,8 @@ class TestValidateContainerNetwork(unittest.TestCase):
     def test_no_trigger_is_clean(self):
         self.assertEqual(validate_container_network({}), [])
 
-    def test_hosts_only_needs_no_ca_delivery(self):
-        self.assertEqual(validate_container_network({"hosts": ["*.pypi.org"]}), [])
+    def test_splices_alone_need_no_ca_delivery(self):
+        self.assertEqual(validate_container_network({"rule": [PYPI_SPLICE]}), [])
 
     # --- [network].ports -- spliced raw into --publish, so alphabet-checked ---
     def test_absent_ports_is_clean(self):
@@ -2534,10 +2536,9 @@ class TestValidateContainerNetwork(unittest.TestCase):
     # honoured-for-some-containers.
 
     def test_host_mode_with_an_egress_key_is_refused(self):
-        errors = validate_container_network(
-            {"mode": "host", "hosts": ["*.pypi.org"]})
+        errors = validate_container_network({"mode": "host", "rule": [PYPI_SPLICE]})
         self.assertTrue(any('mode = "host"' in e for e in errors), errors)
-        self.assertTrue(any("[network].hosts" in e for e in errors), errors)
+        self.assertTrue(any("[network].rule" in e for e in errors), errors)
 
     def test_host_mode_without_any_egress_key_is_clean(self):
         """Host networking on its own is untouched -- the rule is about the
@@ -2549,18 +2550,17 @@ class TestValidateContainerNetwork(unittest.TestCase):
         naming only the first would send the operator round the loop."""
         errors = validate_container_network({
             "mode": "host",
-            "hosts": ["a.example.com"],
-            "policy": [{"host": "a.example.com"}],
+            "rule": [rule("a.example.com")],
+            "default": {"action": "allow"},
             "allow": [{"address": "10.0.0.1", "port": 22, "reason": "r"}],
             "internal": [{"host": "a.example.com", "reason": "r"}],
         })
         self.assertEqual(len(errors), 1, errors)
-        for key in ("hosts", "policy", "allow", "internal"):
+        for key in ("rule", "default", "allow", "internal"):
             self.assertIn(f"[network].{key}", errors[0])
 
     def test_host_mode_refusal_states_the_remedy(self):
-        errors = validate_container_network(
-            {"mode": "host", "hosts": ["a.example.com"]})
+        errors = validate_container_network({"mode": "host", "rule": [PYPI_SPLICE]})
         self.assertTrue(any("Remove" in e for e in errors), errors)
 
     def test_host_mode_suppresses_the_rest_of_the_policy_shape_errors(self):
@@ -2568,7 +2568,7 @@ class TestValidateContainerNetwork(unittest.TestCase):
         that will never exist is misspelled is noise. One error, not six."""
         errors = validate_container_network({
             "mode": "host",
-            "policy": [{"host": "a.example.com"}],   # would demand ca_delivery
+            "rule": [rule("a.example.com")],   # would demand ca_delivery
             "allow": [{"host": "b.example.com", "port": 443}],  # 443 + no reason
         })
         self.assertEqual(len(errors), 1, errors)
@@ -2578,7 +2578,7 @@ class TestValidateContainerNetwork(unittest.TestCase):
         workload uid -- measured `exact-uid` on all three in-container uids,
         so their single-uid selectors are sound."""
         for mode in ("pasta", "bridge", None):
-            net = {"hosts": ["*.pypi.org"]}
+            net = {"rule": [PYPI_SPLICE]}
             if mode is not None:
                 net["mode"] = mode
             self.assertEqual(validate_container_network(net), [], mode)
@@ -2597,7 +2597,7 @@ class TestValidateContainerNetwork(unittest.TestCase):
         """
         config = {
             "workload": {"name": "br", "mode": "bridge"},
-            "network": {"mode": "host", "hosts": ["*.pypi.org"]},
+            "network": {"mode": "host", "rule": [PYPI_SPLICE]},
             "containers": [{"name": "web", "container": {"image": "i"}}],
         }
         self.assertFalse(container_runs_on_host_network(config))
@@ -2611,7 +2611,7 @@ class TestValidateContainerNetwork(unittest.TestCase):
                                 {"name": "web", "container": {"image": "i"}}]}),
                             ("single", {"container": {"image": "i"}})):
             config = {"workload": {"name": "w", "mode": mode},
-                      "network": {"mode": "host", "hosts": ["*.pypi.org"]},
+                      "network": {"mode": "host", "rule": [PYPI_SPLICE]},
                       **extra}
             self.assertTrue(container_runs_on_host_network(config), mode)
             errors = validate_container_network(config["network"], config)
@@ -2623,81 +2623,12 @@ class TestValidateContainerNetwork(unittest.TestCase):
         """The table alone cannot answer a topology question, and the safe
         reading of "I do not know the topology" is the refusing one."""
         self.assertEqual(
-            len(validate_container_network(
-                {"mode": "host", "hosts": ["*.pypi.org"]})), 1)
-
-    def test_overlapping_entries_must_both_state_methods_and_paths(self):
-        net = {
-            "hosts": ["api.example.com"],
-            "policy": [
-                {"host": "api.example.com", "methods": ["GET"], "paths": ["/a"]},
-                {"host": "*.example.com"},
-            ],
-            "ca_delivery": "env",
-        }
-        errors = validate_container_network(net)
-        self.assertTrue(any("shares a host with" in e for e in errors), errors)
-
-    def test_apex_not_covered_by_wildcard_policy_entry(self):
-        net = {
-            "hosts": ["example.com"],
-            "policy": [{"host": "*.example.com"}],
-            "ca_delivery": "env",
-        }
-        errors = validate_container_network(net)
-        self.assertTrue(any("does not cover the apex" in e for e in errors), errors)
-
-    def test_apex_covered_is_clean(self):
-        net = {
-            "hosts": ["example.com"],
-            "policy": [{"host": "*.example.com"}, {"host": "example.com"}],
-            "ca_delivery": "env",
-        }
-        self.assertEqual(validate_container_network(net), [])
-
-    def test_unregistered_method_is_error(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com", "methods": ["FETCH"]}],
-               "ca_delivery": "env"}
-        errors = validate_container_network(net)
-        self.assertTrue(any("not a registered HTTP method" in e for e in errors), errors)
-
-    def test_connect_is_refused_by_name(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com", "methods": ["CONNECT"]}],
-               "ca_delivery": "env"}
-        errors = validate_container_network(net)
-        self.assertTrue(any("never sees" in e for e in errors), errors)
-
-    def test_path_with_query_string_is_error(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com", "paths": ["/x?y=1"]}],
-               "ca_delivery": "env"}
-        errors = validate_container_network(net)
-        self.assertTrue(any("query or fragment" in e for e in errors), errors)
-
-    def test_credential_must_be_declared(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com", "credential": "nope"}],
-               "ca_delivery": "env"}
-        errors = validate_container_network(net)
-        self.assertTrue(any("no [[network.credential]] block declares" in e for e in errors), errors)
-
-    def test_wildcard_host_with_credential_is_error(self):
-        net = {
-            "hosts": ["example.com"],
-            "policy": [{"host": "*.example.com", "credential": "c"}],
-            "credential": [{"name": "c", "placeholder": "x", "env": "MY_KEY"}],
-            "ca_delivery": "env",
-        }
-        errors = validate_container_network(net)
-        self.assertTrue(any("attached per exact host" in e for e in errors), errors)
-
-    def test_tls_splice_with_policy_is_error(self):
-        net = {"hosts": ["a.com"], "tls": "splice", "policy": [{"host": "a.com"}]}
-        errors = validate_container_network(net)
-        self.assertTrue(any("tls = 'splice'" in e for e in errors), errors)
+            len(validate_container_network({"mode": "host", "rule": [PYPI_SPLICE]})),
+            1)
 
     def test_credential_env_cannot_shadow_ca_var(self):
         net = {
-            "hosts": ["a.com"],
-            "policy": [{"host": "a.com", "credential": "c"}],
+            "rule": [rule("a.com", "c")],
             "credential": [{"name": "c", "placeholder": "x", "env": "PIP_CERT"}],
             "ca_delivery": "env",
         }
@@ -2718,8 +2649,8 @@ class TestValidateContainerNetwork(unittest.TestCase):
         """A typo, not a feature: `auth_hedaer` was accepted and dropped, so
         the workload got the broker's default header on every request and the
         file said otherwise."""
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "x", "env": "K",
                                "auth_hedaer": "Authorization"}]}
         errors = validate_container_network(net)
@@ -2727,8 +2658,8 @@ class TestValidateContainerNetwork(unittest.TestCase):
                         errors)
 
     def test_a_credential_name_that_is_not_a_credstore_name_is_refused(self):
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "a/b"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "a/b")],
                "credential": [{"name": "a/b", "placeholder": "x",
                                "env": "K"}]}
         errors = validate_container_network(net)
@@ -2736,8 +2667,8 @@ class TestValidateContainerNetwork(unittest.TestCase):
                         errors)
 
     def test_a_credential_env_that_is_not_a_shell_name_is_refused(self):
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "x",
                                "env": "MY KEY"}]}
         errors = validate_container_network(net)
@@ -2747,16 +2678,16 @@ class TestValidateContainerNetwork(unittest.TestCase):
     def test_an_empty_auth_header_is_refused_not_defaulted(self):
         """Refused rather than coerced to None. Coercion is what the port did,
         and it turns a stated intent into the broker's default silently."""
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "x", "env": "K",
                                "auth_header": "  "}]}
         errors = validate_container_network(net)
         self.assertTrue(any("auth_header" in e for e in errors), errors)
 
     def test_an_auth_header_that_cannot_carry_a_credential_is_refused(self):
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "x", "env": "K",
                                "auth_header": "connection"}]}
         errors = validate_container_network(net)
@@ -2766,142 +2697,109 @@ class TestValidateContainerNetwork(unittest.TestCase):
     def test_an_auth_format_naming_the_wrong_field_is_refused(self):
         """The broker renders this with str.format at startup and exits on a
         bad one, so the only symptom on a generated unit is a restart loop."""
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "x", "env": "K",
                                "auth_format": "Bearer {token}"}]}
         errors = validate_container_network(net)
         self.assertTrue(any("auth_format" in e for e in errors), errors)
 
-    def test_an_unknown_policy_key_is_named(self):
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "pathes": ["/v1"]}]}
+    def test_an_unknown_rule_key_is_named(self):
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", pathes="/v1")]}
         errors = validate_container_network(net)
-        self.assertTrue(any("unknown key(s) pathes" in e for e in errors),
-                        errors)
+        self.assertTrue(any("'pathes'" in e for e in errors), errors)
 
     def test_a_well_formed_credential_block_still_validates_clean(self):
         """The six rows above are only meaningful beside this one: the port's
         gaps are closed without the shared body having tightened onto the
         ordinary shape."""
-        net = {"hosts": ["a.com"], "ca_delivery": "env",
-               "policy": [{"host": "a.com", "credential": "c"}],
+        net = {"ca_delivery": "env",
+               "rule": [rule("a.com", "c")],
                "credential": [{"name": "c", "placeholder": "sk-placeholder",
                                "env": "API_KEY",
                                "auth_header": "Authorization",
                                "auth_format": "Bearer {secret}"}]}
         self.assertEqual(validate_container_network(net), [])
 
-    def test_internal_entry_not_on_any_list_is_error(self):
-        net = {"hosts": ["a.com"], "internal": [{"host": "nas.lan", "reason": "backup"}]}
+    def test_internal_entry_no_rule_allows_is_error(self):
+        net = {"rule": [PYPI_SPLICE],
+               "internal": [{"host": "nas.lan", "reason": "backup"}]}
         errors = validate_container_network(net)
-        self.assertTrue(any("[network].internal: 'nas.lan' is on no list" in e for e in errors), errors)
+        self.assertTrue(any("[network].internal: 'nas.lan' is allowed by no rule"
+                            in e for e in errors), errors)
 
-    def test_internal_entry_justified_by_policy_host_is_clean(self):
+    def test_internal_entry_a_rule_allows_is_clean(self):
         net = {
-            "policy": [{"host": "nas.lan"}],
+            "rule": [rule("nas.lan")],
             "internal": [{"host": "nas.lan", "reason": "backup"}],
             "ca_delivery": "env",
         }
         self.assertEqual(validate_container_network(net), [])
 
-    def test_splice_entry_missing_reason_is_error(self):
-        net = {"hosts": ["a.com"], "splice": [{"host": "a.com"}]}
+    def test_a_splice_rule_missing_reason_is_error(self):
+        net = {"rule": [rule("a.com", action="splice")]}
         errors = validate_container_network(net)
-        self.assertTrue(any("has no `reason`" in e for e in errors), errors)
+        self.assertTrue(any("splice with no `reason`" in e for e in errors),
+                        errors)
 
     def test_internal_entry_missing_reason_is_error(self):
-        net = {"policy": [{"host": "nas.lan"}], "internal": [{"host": "nas.lan"}],
+        net = {"rule": [rule("nas.lan")], "internal": [{"host": "nas.lan"}],
                "ca_delivery": "env"}
         errors = validate_container_network(net)
         self.assertTrue(any("has no `reason`" in e for e in errors), errors)
-
-    def test_splice_entry_not_allowlisted_is_error(self):
-        net = {"hosts": ["a.com"], "splice": [{"host": "b.com", "reason": "cert pinning"}]}
-        errors = validate_container_network(net)
-        self.assertTrue(any("matches no allowlisted name" in e for e in errors), errors)
-
-    def test_splice_entry_overlapping_a_policy_entry_is_error(self):
-        """The inspector refuses a document naming a host in both, so the
-        validator has to: a config it passed would otherwise render a policy
-        whose inspector does not start."""
-        for spliced in ("api.example.com", "*.example.com"):
-            net = {"hosts": ["a.com"],
-                   "splice": [{"host": spliced, "reason": "pinning"}],
-                   "policy": [{"host": "api.example.com"}],
-                   "ca_delivery": "env"}
-            errors = validate_container_network(net)
-            self.assertTrue(any("is also in .splice" in e for e in errors),
-                            (spliced, errors))
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "policy.json")
-                with open(path, "w") as f:
-                    f.write(container_inspect_policy_text(net))
-                with self.assertRaises(ValueError):
-                    load_policy(path)
-
-    def test_splice_entry_beside_a_policy_entry_is_clean(self):
-        net = {"hosts": ["a.com"],
-               "splice": [{"host": "a.com", "reason": "pinning"}],
-               "policy": [{"host": "api.example.com"}],
-               "ca_delivery": "env"}
-        self.assertEqual(validate_container_network(net), [])
 
     def test_http2_is_refused_and_the_message_names_splice(self):
         """Refused by name: the table is read by nothing, so one accepted
         in silence reads as h2 kept for the host."""
-        net = {"hosts": ["a.com"],
+        net = {"rule": [PYPI_SPLICE],
                "http2": [{"host": "a.com", "reason": "grpc"}]}
         errors = validate_container_network(net)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("[[network.http2]]", errors[0])
-        self.assertIn("[[network.splice]]", errors[0])
+        self.assertIn("action = 'splice'", errors[0])
 
-    def test_policy_without_ca_delivery_is_error(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com"}]}
+    def test_an_allow_without_ca_delivery_is_error(self):
+        net = {"rule": [rule("a.com")]}
         errors = validate_container_network(net)
         self.assertTrue(any("ca_delivery is required" in e for e in errors), errors)
 
     def test_explicit_tls_inspect_also_requires_ca_delivery(self):
-        net = {"hosts": ["a.com"], "tls": "inspect"}
+        net = {"rule": [PYPI_SPLICE], "tls": "inspect"}
         errors = validate_container_network(net)
         self.assertTrue(any("ca_delivery is required" in e for e in errors), errors)
 
     def test_ca_delivery_mount_requires_mount_path(self):
-        net = {"hosts": ["a.com"], "policy": [{"host": "a.com"}], "ca_delivery": "mount"}
+        net = {"rule": [rule("a.com")], "ca_delivery": "mount"}
         errors = validate_container_network(net)
         self.assertTrue(any("requires ca_mount_path" in e for e in errors), errors)
 
     def test_ca_mount_path_without_mount_delivery_is_error(self):
-        net = {"hosts": ["a.com"], "ca_delivery": "env", "ca_mount_path": "/etc/x.crt"}
+        net = {"rule": [PYPI_SPLICE], "ca_delivery": "env",
+               "ca_mount_path": "/etc/x.crt"}
         errors = validate_container_network(net)
         self.assertTrue(any("ca_mount_path is set but ca_delivery" in e for e in errors), errors)
 
-    def test_splice_entry_on_already_spliced_workload_is_error(self):
-        net = {"hosts": ["a.com"], "splice": [{"host": "a.com", "reason": "pinning"}]}
-        errors = validate_container_network(net)
-        self.assertTrue(any("is redundant" in e for e in errors), errors)
-
     def test_credential_declared_but_unselected_is_error(self):
         net = {
-            "hosts": ["a.com"],
+            "rule": [PYPI_SPLICE],
             "credential": [{"name": "c", "placeholder": "x", "env": "MY_KEY"}],
         }
         errors = validate_container_network(net)
-        self.assertTrue(any("attached to nothing" in e for e in errors), errors)
+        self.assertTrue(any("no [[network.rule]] names it" in e for e in errors),
+                        errors)
 
     def test_full_terminating_example_is_clean(self):
         net = {
-            "hosts": ["*.pypi.org", "files.pythonhosted.org"],
             "ca_delivery": "env",
-            "policy": [{"host": "api.anthropic.com", "methods": ["POST"],
-                       "paths": ["/v1/messages"], "credential": "anthropic"}],
+            "rule": [rule("*.pypi.org"), rule("files.pythonhosted.org"),
+                     rule("api.anthropic.com", "anthropic", method="POST",
+                          path="/v1/messages")],
             "credential": [{"name": "anthropic", "placeholder": "sk-ant-x",
                            "env": "ANTHROPIC_API_KEY", "auth_header": "Authorization",
                            "auth_format": "Bearer {secret}"}],
         }
         self.assertEqual(validate_container_network(net), [])
-
 
 class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     """the half of validate_container_network() the V-rule class above
@@ -2915,46 +2813,48 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     the two sentences the container schema owns, which the shared body takes as
     arguments and cannot check for itself."""
 
-    # --- `hosts` pattern shape (_validate_container_host_pattern) ---
+    # --- `internal` pattern shape (_validate_container_host_pattern) ---
+
+    def _internal(self, host):
+        return validate_container_network(
+            {"internal": [{"host": host, "reason": "r"}]})
 
     def test_a_url_is_refused_with_the_scheme_named(self):
-        errors = validate_container_network({"hosts": ["https://example.com"]})
+        errors = self._internal("https://example.com")
         self.assertTrue(any("drop the scheme" in e for e in errors), errors)
 
     def test_a_path_is_refused_because_it_can_never_match(self):
-        errors = validate_container_network({"hosts": ["example.com/v2/"]})
+        errors = self._internal("example.com/v2/")
         self.assertTrue(any("contains a path" in e for e in errors), errors)
 
     def test_a_port_is_refused_and_points_at_the_allow_array(self):
-        """The remedy matters as much as the refusal: hostname policy governs
-        the two redirected ports only, and the operator who wrote a port meant
-        a destination [[network.allow]] carries."""
-        errors = validate_container_network({"hosts": ["example.com:8443"]})
+        """The remedy matters as much as the refusal: the operator who wrote
+        a port meant a destination [[network.allow]] carries."""
+        errors = self._internal("example.com:8443")
         self.assertTrue(any("contains a port" in e for e in errors), errors)
         self.assertTrue(any("[[network.allow]]" in e for e in errors), errors)
 
     def test_bare_star_is_refused_as_filtering_nothing(self):
-        """Not an error about syntax -- '*' parses fine and matches every host.
-        It is refused because it reads as configured and enforces nothing, and
-        the message has to say so or the operator just writes it again."""
-        errors = validate_container_network({"hosts": ["*"]})
+        errors = self._internal("*")
         self.assertTrue(any("filters nothing" in e for e in errors), errors)
 
     def test_an_empty_pattern_is_refused(self):
-        errors = validate_container_network({"hosts": ["   "]})
+        errors = self._internal("   ")
         self.assertTrue(any("must not be empty" in e for e in errors), errors)
 
-    def test_hosts_must_be_an_array(self):
-        errors = validate_container_network({"hosts": "example.com"})
+    def test_internal_must_be_an_array(self):
+        errors = validate_container_network({"internal": "example.com"})
         self.assertTrue(any("must be an array" in e for e in errors), errors)
 
     def test_a_wildcard_pattern_is_accepted(self):
         """The negative cases above are only meaningful beside this one: the
         pattern rules must not have tightened into rejecting the ordinary
         shape."""
-        self.assertEqual(
-            validate_container_network({"hosts": ["*.example.com", "example.com"]}),
-            [])
+        net = {"rule": [rule("*.example.com", action="splice", reason="r"),
+                        rule("example.com", action="splice", reason="r")],
+               "internal": [{"host": "*.example.com", "reason": "r"},
+                            {"host": "example.com", "reason": "r"}]}
+        self.assertEqual(validate_container_network(net), [])
 
     # --- [[network.allow]] ---
 
@@ -3008,7 +2908,7 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
         self.assertTrue(any("has no `reason`" in e for e in errors), errors)
 
     def test_allow_must_be_an_array(self):
-        errors = validate_container_network({"allow": {"host": "x"}})
+        errors = validate_container_network({"allow": rule("x")})
         self.assertTrue(any("must be an array" in e for e in errors), errors)
 
     def test_a_well_formed_allow_entry_is_clean(self):
@@ -3035,44 +2935,39 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     # the hand-written branch is the one nothing constrained.
 
     def test_an_unrecognised_tls_value_is_refused(self):
-        """The dangerous one. container_effective_tls_mode() returns the
-        literal verbatim, so a typo is an effective mode that is neither
-        'inspect' (nothing asks for ca_delivery) nor 'splice' (the
-        redundant-splice check never fires) -- it validates clean and runs with a mode the inspector does
-        not implement."""
-        errors = validate_container_network({"hosts": ["a.example.com"],
+        """container_effective_tls_mode() returns the literal verbatim, so a
+        typo is an effective mode the inspector does not implement."""
+        errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls": "inspct"})
         self.assertTrue(any("must be 'inspect' or 'splice'" in e for e in errors),
                         errors)
 
     def test_case_matters_because_nothing_downstream_normalises_it(self):
-        errors = validate_container_network({"hosts": ["a.example.com"],
+        errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls": "Splice"})
         self.assertTrue(any("must be 'inspect' or 'splice'" in e for e in errors),
                         errors)
 
     def test_explicit_splice_requires_a_reason(self):
-        errors = validate_container_network({"hosts": ["a.example.com"],
+        errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls": "splice"})
         self.assertTrue(any("requires tls_reason" in e for e in errors), errors)
 
     def test_splice_by_omission_requires_no_reason(self):
-        """The container-only half, and the reason this is not a straight copy
-        of the VM rule: a workload with no policy entries is spliced because
-        that is splicing, not because anything narrower was given up. Demanding a
-        justification there would make the minimum filtered workload two keys,
-        one of them an apology."""
+        """A workload whose rules are all splices is spliced because nothing
+        asks for a request to be read, not because anything narrower was
+        given up."""
         self.assertEqual(
-            validate_container_network({"hosts": ["a.example.com"]}), [])
+            validate_container_network({"rule": [PYPI_SPLICE]}), [])
 
     def test_a_reason_without_an_explicit_splice_is_refused(self):
-        errors = validate_container_network({"hosts": ["a.example.com"],
+        errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls_reason": "vendor image"})
         self.assertTrue(any("was never chosen" in e for e in errors), errors)
 
     def test_explicit_splice_with_a_reason_is_clean(self):
         self.assertEqual(
-            validate_container_network({"hosts": ["a.example.com"],
+            validate_container_network({"rule": [PYPI_SPLICE],
                                         "tls": "splice",
                                         "tls_reason": "vendor image"}),
             [])
@@ -3080,18 +2975,16 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     # --- internal under explicit splice ---
 
     def test_internal_is_not_refused_under_explicit_splice(self):
-        """The delta from the splice-plus-policy refusal, and the one that is easy to fold in by mistake.
-        The internal-destination check lives on the inspector's UPSTREAM leg,
-        which a spliced connection still has -- so a spliced host can still
-        resolve into private space and still needs the exemption."""
+        """The internal-destination check lives on the inspector's UPSTREAM
+        leg, which a spliced connection still has -- so a spliced host can
+        still resolve into private space and still needs the exemption."""
         net = {
-            "hosts": ["git.local"],
+            "rule": [rule("git.local", action="splice", reason="appliance")],
             "tls": "splice",
             "tls_reason": "appliance image",
             "internal": [{"host": "git.local", "reason": "homelab forge"}],
         }
         self.assertEqual(validate_container_network(net), [])
-
 
 class TestContainerFilterElements(unittest.TestCase):
     """The nft element/command builders container_uses_inspect's
@@ -3152,31 +3045,29 @@ class TestContainerInspectPolicy(unittest.TestCase):
 
     def test_shape_matches_listener_expectations(self):
         net = {
-            "hosts": ["*.pypi.org"],
             "internal": [{"host": "db.lan", "reason": "internal service"}],
-            "splice": [{"host": "pinned.example.com", "reason": "mTLS"}],
-            "policy": [{"host": "api.example.com", "methods": ["POST"],
-                       "credential": "anthropic"}],
+            "rule": [rule("db.lan"),
+                     rule("pinned.example.com", action="splice", reason="mTLS"),
+                     rule("api.example.com", "anthropic", method="POST")],
         }
-        doc = container_inspect_policy(net)
-        self.assertEqual(doc["tls"], "inspect")  # a policy entry is present
-        self.assertEqual(doc["hosts"], ["*.pypi.org"])
+        doc = container_inspect_policy("capp", net)
+        self.assertEqual(doc["tls"], "inspect")  # an allow is present
         self.assertEqual(doc["internal_expected"], ["db.lan"])
-        self.assertEqual(doc["splice"], ["pinned.example.com"])
+        self.assertEqual(doc["default"], {"action": "block"})
         self.assertNotIn("http2", doc)
-        self.assertEqual(doc["policy"], [
-            {"host": "api.example.com", "methods": ["POST"], "paths": ["*"],
-             "credential": "anthropic"},
-        ])
+        self.assertEqual(doc["rules"][1], rule("pinned.example.com",
+                                               action="splice"))
+        self.assertEqual(doc["rules"][2]["credential"],
+                         broker_credential("capp", "anthropic")[1])
 
-    def test_no_policy_entries_is_splice_mode(self):
-        doc = container_inspect_policy({"hosts": ["*.pypi.org"]})
+    def test_only_splices_is_splice_mode(self):
+        doc = container_inspect_policy("capp", {"rule": [PYPI_SPLICE]})
         self.assertEqual(doc["tls"], "splice")
 
     def test_text_is_deterministic_and_sorted(self):
-        net = {"hosts": ["b.com", "a.com"]}
-        first = container_inspect_policy_text(net)
-        second = container_inspect_policy_text(net)
+        net = {"rule": [rule("b.com"), rule("a.com")]}
+        first = container_inspect_policy_text("capp", net)
+        second = container_inspect_policy_text("capp", net)
         self.assertEqual(first, second)
         self.assertTrue(first.endswith("\n"))
 
@@ -3188,8 +3079,9 @@ class TestContainerInspectPolicy(unittest.TestCase):
         reader would trust without checking who still writes it.
         """
         import egress_policy
-        for doc in (container_inspect_policy({"hosts": ["a.com"]}),
-                    egress_policy.vm_inspect_policy({"hosts": ["a.com"]})):
+        net = {"rule": [rule("a.com")]}
+        for doc in (container_inspect_policy("capp", net),
+                    egress_policy.vm_inspect_policy("capp", net)):
             self.assertFalse([k for k in doc if "agent" in k or "vm" in k
                               or "container" in k], sorted(doc))
 

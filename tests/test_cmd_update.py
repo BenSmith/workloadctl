@@ -8,6 +8,7 @@ on failure, and the single-workload error paths — all without a live host, by
 faking the substrate.
 """
 
+from tests import splice
 import argparse
 import io
 import unittest
@@ -242,7 +243,7 @@ class UpdateDryRunTest(unittest.TestCase):
         cfg = _plan_cfg("x", specs=[("x", "example.com/x:latest", "newer")])
         cfg.config = {"workload": {"name": "x"},
                       "container": {"image": "example.com/x:latest"},
-                      "network": {"hosts": ["pypi.org"]}}
+                      "network": {"rule": [splice("pypi.org")]}}
         self.manager.user_exists.return_value = False
         with mock.patch.object(cmd_update, "WorkloadConfig", lambda n: cfg):
             out, err, code = self._run(_ns(all=False, workload="x", dry_run=True))

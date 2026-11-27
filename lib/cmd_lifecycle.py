@@ -143,7 +143,7 @@ def cmd_recreate(args, manager: WorkloadManager):
     # exactly what `recreate` exists to change.
     #
     # The transition this project tells operators to use: a container enabled
-    # with no [network] egress key and then given `hosts` comes back with its
+    # with no [network] egress key and then given a rule comes back with its
     # redirect armed (the workload unit's own ExecStartPre does that) and its
     # egress CA and PKI directories never created (setup's job). The inspect service then failed 226/NAMESPACE on a
     # ReadWritePaths= that did not exist, and since the redirect was live and

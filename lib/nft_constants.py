@@ -203,7 +203,7 @@ INTERNAL_PREFIXES6 = (
 # every vendored HTTP client is one more place the variables would have to be
 # honoured. So the guest is told nothing, dials 80 and 443 normally, and a
 # uid-keyed DNAT lands it on this workload's own inspector, which reads the
-# Host header or the SNI and applies the `hosts` patterns. The guest's
+# Host header or the SNI and applies the rules. The guest's
 # cooperation is not part of the enforcement path.
 #
 # There is no advertised endpoint. Every workload's broker is on a uid-derived

@@ -130,8 +130,14 @@ name = "test-wl"
 image = "example.com/test:latest"
 
 [network]
-hosts = ["example.com"]
 ca_delivery = "env"
+
+[[network.rule]]
+method = "*"
+host = "example.com"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 _VM_TOML = """\

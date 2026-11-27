@@ -10,8 +10,8 @@ this workload's inspector rather than leaving the host.
 WHAT IT MEASURES, and the failure each row exists to catch:
 
   1. THE THREE-STEP LADDER on ONE image, in order. Untriggered (no
-     [network] keys) gets no inspector at all; spliced (`hosts` only) needs NO
-     CA; terminating (a policy entry) is REFUSED until `ca_delivery` is stated
+     [network] keys) gets no inspector at all; spliced (splice rules only)
+     needs NO CA; terminating (an allow rule) is REFUSED until `ca_delivery` is stated
      and then terminates. Splicing is the step a 443-only habit skips, and the
      spliced-to-terminating transition is where a silent CA requirement would
      hide.
@@ -145,7 +145,7 @@ POD = "ceg-pod"
 # are the whole measurement, so a name that answers on only one would make the
 # cleartext half untestable.
 ALLOWED = "example.com"
-# NOT in `hosts`, and it must resolve: a name that does not resolve is refused
+# Named by no rule, and it must resolve: a name that does not resolve is refused
 # for the wrong reason, and the record would say so in a way that reads like
 # the denial being tested.
 DENIED = "neverssl.com"
@@ -235,9 +235,9 @@ HOSTS_TAG = "# ceg-rig"
 # exists to catch, and it is the shape an operator hits without warning.
 NODE_WL = "ceg-jvm"
 NODE_IMAGE = "docker.io/library/eclipse-temurin:21-jdk-alpine"
-# A second allowlisted name so the workload can KEEP a policy entry -- and
+# A second allowed name so the workload can KEEP an allow rule -- and
 # therefore stay terminating, with `ca_delivery` still required -- while the host
-# under test is exempted from inspection. Splicing the only policy host would
+# under test is exempted from inspection. Splicing the only allowed host would
 # drop the workload to splicing and prove the remedy by removing the feature.
 NODE_OTHER = "example.org"
 
@@ -435,7 +435,7 @@ def check_container_responder():
     run(["ip", "-n", NETNS, "addr", "add", f"{DNS_ADDR}/24", "dev", VETH_NS],
         check=False)
     tmp = Path(tempfile.mkdtemp(prefix="ceg-dns-"))
-    (tmp / "policy.json").write_text('{"hosts": []}')
+    (tmp / "policy.json").write_text('{"default": {"action": "block"}}')
     (tmp / "static.json").write_text("{}")
     fixture = subprocess.Popen(
         ["ip", "netns", "exec", NETNS, "systemd-socket-activate",
@@ -568,7 +568,7 @@ INSPECT_V4_BASE = (198, 18, 1, 0)
 @dataclass(frozen=True)
 class Arm:
     name: str
-    level: int          # 1 = no keys, 2 = hosts only, 3 = + a policy entry
+    level: int          # 1 = no keys, 2 = a splice rule, 3 = an allow rule
     internal: bool = False
     # "single" = one [container]; "bridge" = workload.mode = "bridge" with
     # [[containers]], which puts each container in its OWN netns reached
@@ -766,6 +766,21 @@ def fetch(name, url, timeout=60, extra=""):
 
 # --- config generation -------------------------------------------------------
 
+def rule_lines(host, action, method="*", path="*", reason=None,
+               credential=None):
+    """One [[network.rule]] table, as TOML lines with a blank line above."""
+    lines = ["", "[[network.rule]]", f'method = "{method}"', f'host = "{host}"',
+             f'path = "{path}"', f'action = "{action}"']
+    if credential is not None:
+        lines.append(f'credential = "{credential}"')
+    if reason is not None:
+        lines.append(f'reason = "{reason}"')
+    return lines
+
+
+SPLICE_REASON = "rig: a spliced host needs no CA in the container"
+
+
 def toml_for(arm):
     """The workload.toml for one arm.
 
@@ -806,32 +821,26 @@ def toml_for(arm):
         # untouched by it.
         return "\n".join(lines) + "\n"
 
-    lines.append(f'hosts = ["{ALLOWED}"]')
     if arm.level >= 3:
-        # The tls/ca_delivery interlock. The policy entry below is what makes the effective
+        # The tls/ca_delivery interlock. The allow rule below is what makes the effective
         # tls mode "inspect", and an inspecting workload needs a trust-delivery
         # route stated. Alpine's busybox wget reads SSL_CERT_FILE, so "env" is
         # the honest value here; "image" would be an assertion this rig cannot
         # make about a pulled base.
         lines.append('ca_delivery = "env"')
-    if arm.internal:
-        # `internal` names a host that must ALSO be allowlisted, or the entry
-        # excepts a destination the workload is refused before the exception is
-        # reached -- which is a validation error, not a no-op. The `hosts` line
-        # is rewritten in place rather than appended, because appending would
-        # put a second scalar below `ca_delivery` and TOML would take the last
-        # one; there is exactly one `hosts` key.
-        idx = lines.index(f'hosts = ["{ALLOWED}"]')
-        lines[idx] = f'hosts = ["{ALLOWED}", "{LAN_HOST_IN_CONFIG}"]'
-
     if arm.level >= 3:
-        lines += [
-            "",
-            "[[network.policy]]",
-            f'host    = "{ALLOWED}"',
-            'methods = ["GET"]',
-            'paths   = ["/*"]',
-        ]
+        lines += rule_lines(ALLOWED, "allow", method="GET")
+    else:
+        lines += rule_lines(ALLOWED, "splice", reason=SPLICE_REASON)
+    if arm.internal:
+        # `internal` names a host a rule must ALSO let through, or the entry
+        # excepts a destination the workload is refused before the exception
+        # is reached -- which is a validation error, not a no-op.
+        if arm.level >= 3:
+            lines += rule_lines(LAN_HOST_IN_CONFIG, "allow")
+        else:
+            lines += rule_lines(LAN_HOST_IN_CONFIG, "splice",
+                                reason=SPLICE_REASON)
     if arm.internal:
         lines += [
             "",
@@ -884,14 +893,8 @@ def _bridge_toml(arm):
     lines += [
         "",
         "[network]",
-        f'hosts = ["{ALLOWED}"]',
         'ca_delivery = "env"',
-        "",
-        "[[network.policy]]",
-        f'host    = "{ALLOWED}"',
-        'methods = ["GET"]',
-        'paths   = ["/*"]',
-    ]
+    ] + rule_lines(ALLOWED, "allow", method="GET")
     return "\n".join(lines) + "\n"
 
 
@@ -945,14 +948,8 @@ def _pod_toml(arm):
     lines += [
         "",
         "[network]",
-        f'hosts = ["{ALLOWED}"]',
         'ca_delivery = "env"',
-        "",
-        "[[network.policy]]",
-        f'host    = "{ALLOWED}"',
-        'methods = ["GET"]',
-        'paths   = ["/*"]',
-    ]
+    ] + rule_lines(ALLOWED, "allow", method="GET")
     return "\n".join(lines) + "\n"
 
 
@@ -966,13 +963,8 @@ def _cred_toml(arm):
     that broke it would take the entire broker arm down while looking exactly
     like a broker defect.
 
-    NO `hosts` KEY, and that is deliberate. A host with a matching
-    [[network.policy]] entry is governed by that entry alone, so listing the
-    provider as well would leave a second explanation for a request that got
-    through -- the same reasoning broker_rig states for the VM twin.
-
-    TWO POLICY ENTRIES FOR ONE HOST, sharing one credential, which is the
-    ordinary way to vary methods by path. On the VM side that shape rendered
+    TWO RULES FOR ONE HOST, sharing one credential, which is the ordinary
+    way to vary methods by path. On the VM side that shape rendered
     the host's broker table TWICE; TOML refuses a table declared twice, so the
     broker exited at start and every brokered request 502'd on a config
     `validate` had just called clean. The broker renders both substrates through one
@@ -1012,7 +1004,7 @@ def _cred_toml(arm):
     lines += [
         "",
         "[network]",
-        # The policy entry makes the effective tls mode "inspect", and an
+        # The allow rules make the effective tls mode "inspect", and an
         # inspecting workload owes a trust-delivery route. busybox wget reads
         # SSL_CERT_FILE, so "env" is the honest value for this image.
         'ca_delivery = "env"',
@@ -1021,18 +1013,10 @@ def _cred_toml(arm):
         f'name        = "{CRED_NAME}"',
         f'placeholder = "{CRED_PLACEHOLDER}"',
         f'env         = "{CRED_ENV}"',
-        "",
-        "[[network.policy]]",
-        f'host       = "{PROVIDER}"',
-        f'credential = "{CRED_NAME}"',
-        'methods    = ["GET"]',
-        'paths      = ["/v1/*"]',
-        "",
-        "[[network.policy]]",
-        f'host       = "{PROVIDER}"',
-        f'credential = "{CRED_NAME}"',
-        'methods    = ["POST"]',
-        'paths      = ["/v2/*"]',
+    ] + rule_lines(PROVIDER, "allow", method="GET", path="/v1/*",
+                   credential=CRED_NAME) + rule_lines(
+        PROVIDER, "allow", method="POST", path="/v2/*",
+        credential=CRED_NAME) + [
         # NO [[network.internal]] ENTRY, AND THAT IS AN ASSERTION. The provider
         # is a 10/8 address, which is in wl_internal4 -- so if the inspector
         # ever dials the ORIGIN of a brokered host again (it did, and the dial
@@ -1068,13 +1052,13 @@ def _variant_toml(arm):
     ]
 
     if arm.variant == "v6":
-        # Spliced deliberately: `hosts` alone splices, so this row needs no CA
+        # Spliced deliberately: a splice rule needs no CA
         # and no trust store in the container, and what it measures -- whether
         # a v6 dial to 80/443 is TRANSLATED -- is unaffected by which of the two
-        # tls postures the inspector then takes. Adding a policy entry would
+        # tls postures the inspector then takes. An allow rule would
         # put an image's trust store in the path of an IPv6 measurement.
         #
-        # V6_DENIED is deliberately NOT in `hosts`. It resolves to the same
+        # V6_DENIED deliberately has no rule. It resolves to the same
         # address, which is the whole trick: a refusal for it can only have
         # come from the inspector reading the name, so it is the one probe that
         # tells "the v6 packet reached the inspector" apart from "the v6 packet
@@ -1083,7 +1067,7 @@ def _variant_toml(arm):
             "",
             "[network]",
             'mode = "pasta"',
-            f'hosts = ["{V6_HOST}"]',
+        ] + rule_lines(V6_HOST, "splice", reason=SPLICE_REASON) + [
             "",
             "[[network.internal]]",
             f'host   = "{V6_HOST}"',
@@ -1093,14 +1077,14 @@ def _variant_toml(arm):
         ]) + "\n"
 
     if arm.variant == "rotate":
-        # `hosts` AND an allow entry. The allow entry alone would be a trigger,
+        # A rule AND an allow entry. The allow entry alone would be a trigger,
         # but the workload also needs a redirected path so a failure here can
         # be told apart from a workload that armed nothing at all.
         return "\n".join(head + [
             "",
             "[network]",
             'mode = "pasta"',
-            f'hosts = ["{ALLOWED}"]',
+        ] + rule_lines(ALLOWED, "splice", reason=SPLICE_REASON) + [
             "",
             "[[network.allow]]",
             f'host   = "{ROT_HOST}"',
@@ -1121,7 +1105,7 @@ def _variant_toml(arm):
             "",
             "[network]",
             'mode = "pasta"',
-            f'hosts = ["{ALLOWED}"]',
+        ] + rule_lines(ALLOWED, "splice", reason=SPLICE_REASON) + [
             "",
             "[[network.allow]]",
             f'host   = "{STATIC_HOST}"',
@@ -1134,37 +1118,31 @@ def _variant_toml(arm):
         # No [network] table at all. The JDK image is ~180MB and the pull is
         # the WORKLOAD'S OWN TRAFFIC (see deploy()), so it has to happen before
         # anything is armed or it is dialled at 443, lands on this workload's
-        # own inspector, and is refused because a registry is not in `hosts`.
+        # own inspector, and is refused because no rule names a registry.
         return "\n".join(head) + "\n"
 
     if arm.variant in ("node", "node-spliced"):
-        policy_host = NODE_OTHER if arm.variant == "node-spliced" else ALLOWED
         lines = head + [
             "",
             "[network]",
             'mode = "pasta"',
-            f'hosts = ["{ALLOWED}", "{NODE_OTHER}"]',
             'ca_delivery = "env"',
-            "",
-            "[[network.policy]]",
-            # The policy entry moves to the OTHER host in the spliced arm, so
-            # the workload stays terminating -- still inspecting, still owing
-            # `ca_delivery` -- while the host under test is exempted. Splicing
-            # the only policy host would drop it to splicing and "prove" the
-            # remedy by deleting the feature.
-            f'host    = "{policy_host}"',
-            'methods = ["GET"]',
-            'paths   = ["/*"]',
         ]
         if arm.variant == "node-spliced":
-            lines += [
-                "",
-                "[[network.splice]]",
-                f'host   = "{ALLOWED}"',
-                'reason = "this image carries its own trust store and reads '
-                'none of the five CA variables, so inspection cannot be made '
-                'to work for it -- splice, or change the image"',
-            ]
+            # The GET rule moves to the OTHER host in the spliced arm, so the
+            # workload stays terminating -- still inspecting, still owing
+            # `ca_delivery` -- while the host under test is exempted.
+            # Splicing the only allowed host would drop it to splicing and
+            # "prove" the remedy by deleting the feature.
+            lines += rule_lines(NODE_OTHER, "allow", method="GET")
+            lines += rule_lines(
+                ALLOWED, "splice",
+                reason="this image carries its own trust store and reads "
+                       "none of the five CA variables, so inspection cannot "
+                       "be made to work for it -- splice, or change the image")
+        else:
+            lines += rule_lines(ALLOWED, "allow", method="GET")
+            lines += rule_lines(NODE_OTHER, "allow")
         return "\n".join(lines) + "\n"
 
     raise ValueError(f"unknown arm variant {arm.variant!r}")
@@ -1410,7 +1388,7 @@ def self_signed(directory):
     """A throwaway certificate for the v6 TLS origin.
 
     Self-signed on purpose and it is enough: the row measures whether a v6 dial
-    to 443 is TRANSLATED, and a hosts-only workload SPLICES -- the origin's own certificate
+    to 443 is TRANSLATED, and a splices-only workload SPLICES -- the origin's own certificate
     reaches the client untouched, so the client is run with verification off
     and the evidence is the inspector's record rather than the chain.
     """
@@ -1469,7 +1447,7 @@ def check_rung_ladder():
     """The ladder, walked in order on one image, with a recreate between steps.
 
     Deliberately one workload rather than three: the thing under test is the
-    TRANSITION -- what changes when a policy entry is added -- and three
+    TRANSITION -- what changes when an allow rule replaces the splice -- and three
     separately-enabled workloads would each prove their own end state while
     saying nothing about moving between them.
     """
@@ -1488,7 +1466,7 @@ def check_rung_ladder():
            p.returncode != 0 and "no inspected egress" in (p.stdout + p.stderr),
            (p.stdout + p.stderr).strip()[:90])
 
-    # Spliced: deployed as FILTERED. `hosts` only, and NO ca_delivery anywhere.
+    # Spliced: deployed as FILTERED. A splice rule only, and NO ca_delivery anywhere.
     text = (WORKLOAD_DIR / FILTERED / "workload.toml").read_text()
     record("spliced: the file states no ca_delivery",
            "ca_delivery" not in text)
@@ -1509,7 +1487,7 @@ def check_rung_ladder():
     write_config(FILTERED, _toml_missing_ca_delivery())
     p = cli("validate", FILTERED)
     text = (p.stdout + p.stderr)
-    record("terminating: adding a policy entry is REFUSED without ca_delivery",
+    record("terminating: an allow rule is REFUSED without ca_delivery",
            p.returncode != 0, f"rc={p.returncode}")
     record("terminating: the refusal names the missing key",
            "ca_delivery" in text, text.strip().splitlines()[-1][:100] if text.strip() else "")
@@ -1758,13 +1736,13 @@ def check_reporting():
     # here. It is not -- check_internal runs immediately before this section
     # and rewrites it terminating -- so the answer was "inspect", which is what
     # the container ladder correctly says for a workload WITH a
-    # [[network.policy]] entry. The row failed against a correct product.
+    # [[network.rule]] that allows. The row failed against a correct product.
     #
     # It was also asking the wrong origin. For a started workload `rules`
     # prefers the document ON DISK, which the inspector wrote; no renderer in
     # the CLI is involved. The renderer split only decides the "config" origin
     # -- a workload that has not started -- so that is what this deploys: a
-    # config-only workload, hosts and nothing else, never enabled. Spliced by
+    # config-only workload, a splice rule and nothing else, never enabled. Spliced by
     # construction, so the ladder says "splice" and the VM renderer's default
     # would say "inspect".
     probe = f"{FILTERED}-cfg"
@@ -2286,8 +2264,8 @@ def check_ipv6():
     THE DISCRIMINATING PROBE IS THE DENIED ONE. A successful v6 fetch proves
     something answered; it does not prove the inspector was in the path,
     because an untranslated packet to a reachable origin also succeeds if the
-    workload is not filtered. V6_DENIED resolves to the SAME address and is not
-    in `hosts`, so a refusal for it can only have come from the inspector
+    workload is not filtered. V6_DENIED resolves to the SAME address and no
+    rule names it, so a refusal for it can only have come from the inspector
     reading the name -- which is the whole claim.
     """
     say("\n== IPv6, on a ULA behind a veth ==")
@@ -2373,7 +2351,7 @@ def _check_ipv6_body():
            json.dumps({k: rec.get(k) for k in ("plane", "mode", "decision")})
            if rec else "NO RECORD -- the v6 dial went around the inspector")
 
-    # Verification off, deliberately: a hosts-only workload splices, so the certificate that
+    # Verification off, deliberately: a splices-only workload splices, so the certificate that
     # reaches the client is the throwaway origin's own. The chain is not what
     # this row measures and checking it would fail the row for the rig's cert.
     elapsed, ok, out = fetch(FILTERED, f"https://{V6_HOST}/",
@@ -2569,9 +2547,9 @@ def check_embedded_root_store():
       2. Terminating, inspecting. Must fail, and must fail as a TRUST failure --
          a timeout here would mean the redirect broke, which is a different
          defect wearing this one's clothes.
-      3. The remedy. `[[network.splice]]` for that host, with the policy entry
-         moved to a second allowlisted name so the workload STAYS terminating.
-         Splicing the only policy host would demonstrate the remedy by
+      3. The remedy. A splice rule for that host, with the allow rule moved
+         to a second name so the workload STAYS terminating. Splicing the
+         only allowed host would demonstrate the remedy by
          deleting the feature.
     """
     say("\n== an image with its own trust store ==")
@@ -2648,7 +2626,7 @@ def check_embedded_root_store():
         record("the explanation names the remedy an embedded trust store "
                "actually has",
                names_remedy,
-               "names [[network.splice]]" if names_remedy else
+               "names splice" if names_remedy else
                "nothing in the record or the inspector's journal mentions "
                "splice; the only remedy offered is one a container with a "
                "baked-in store does not have")
@@ -2660,14 +2638,14 @@ def check_embedded_root_store():
         if not wait_up(NODE_WL, "the JVM container is back up, spliced",
                        seconds=300):
             return
-        # Still terminating: the policy entry moved to the second allowlisted name
+        # Still terminating: the allow rule moved to the second name
         # rather than being deleted, so `ca_delivery` is still required and the
         # workload is still inspecting -- for every host but this one.
         q = cli("validate", NODE_WL)
         record("the spliced config still validates as an inspecting workload",
                q.returncode == 0, (q.stdout + q.stderr).strip()[:90])
         ok, text = java_fetch(f"https://{ALLOWED}/")
-        record("[[network.splice]] is the remedy: the JVM completes the "
+        record("a splice rule is the remedy: the JVM completes the "
                "request again", ok, text)
     finally:
         cli("disable", NODE_WL, "--purge", timeout=300)
@@ -2745,7 +2723,7 @@ def check_container_resolver():
 
     So a loopback stub in resolv.conf (127.0.0.53) resolves fine and a LAN
     resolver resolves nothing, including the very hostnames the workload's own
-    `hosts` allowlist names. Every host this rig has ever run on, this one
+    rules name. Every host this rig has ever run on, this one
     included, uses the resolved stub -- which is why 78/78 passed through the
     `oif lo` accept without anyone choosing it. The green measured the branch
     that ran.
@@ -3778,8 +3756,8 @@ def deploy():
     service's ExecStart, as the workload uid, AFTER
     `workload-container-filter up` has armed the redirect -- so on a filtered
     workload whose image is not already in its store, the pull is dialled at
-    443, lands on this workload's inspector, and is refused because a registry
-    is not in `hosts`. `transfer_image` does not cover it: root's store is the
+    443, lands on this workload's inspector, and is refused because no rule
+    names a registry. `transfer_image` does not cover it: root's store is the
     override channel for images the bundle BUILDS, and a third-party image is
     deliberately left to its own pull policy.
 

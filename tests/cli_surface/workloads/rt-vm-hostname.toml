@@ -1,16 +1,16 @@
 # rt-vm-hostname — the runtime rung's hostname-policy VM (ADR 008).
 #
 # The unit suite proves the inspector is CONSTRUCTED correctly — the policy
-# document's `hosts` list, the uid-keyed redirect maps, the two cgroup
+# document's rules, the uid-keyed redirect maps, the two cgroup
 # exemptions, the generated socket and service units. What it cannot reach is
 # whether a booted guest, given all of that, actually gets one answer for an
 # allowlisted name and a different one for an unlisted name. That is what this
 # workload exists for.
 #
-# The names, the pair of them, and the apex trap are about what `hosts`
-# means. The guest is told nothing and dials the names directly.
+# The names, the pair of them, and the apex trap are about what a rule's
+# host means. The guest is told nothing and dials the names directly.
 #
-# `hosts` and no `allow`: deliberate, and valid (a filtered VM needs one or the
+# Rules and no `allow`: deliberate, and valid (a filtered VM needs one or the
 # other, not both). It means every destination this guest can reach on 80 or
 # 443, it reaches through its inspector — so a probe that succeeds proves the
 # inspector permitted it rather than proving some other path existed.
@@ -21,7 +21,7 @@
 # rather than silently reaching something real on the internet — the failure
 # mode of a hermetic test should be "no upstream", never "a different upstream".
 #
-# Two entries, and the pair is the point:
+# Two rules, and the pair is the point:
 #   - wl-allowed.test    an exact name
 #   - *.wl-wild.test     a wildcard, which does NOT cover the bare apex
 #
@@ -52,7 +52,6 @@ rollback_keep = 1
 
 [vm.network]
 egress = "filtered"
-hosts = ["wl-allowed.test", "*.wl-wild.test"]
 
 # Scalars above, array-of-tables below: a scalar written under an
 # [[vm.network.internal]] header belongs to that entry, not to [vm.network].
@@ -63,3 +62,15 @@ reason = "harness stub on 127.0.0.1; there is no upstream on the internet"
 [[vm.network.internal]]
 host = "sub.wl-wild.test"
 reason = "harness stub on 127.0.0.1; matched by the *.wl-wild.test entry"
+
+[[vm.network.rule]]
+method = "*"
+host = "wl-allowed.test"
+path = "*"
+action = "allow"
+
+[[vm.network.rule]]
+method = "*"
+host = "*.wl-wild.test"
+path = "*"
+action = "allow"

@@ -45,10 +45,11 @@ from moatery.inspect_document import (
     inspect_policy_digest,
 )
 from moatery.inspect_listener import Listener
-from moatery.inspect_policy import Policy, load_policy
+from moatery.inspect_policy import load_policy, policy_from_document
+from tests import rule
 
 UID = 10001
-NET = {"hosts": ["example.com"], "egress": "filtered"}
+NET = {"rule": [rule("example.com")], "egress": "filtered"}
 
 
 class TestTheDigestProducer(unittest.TestCase):
@@ -57,12 +58,12 @@ class TestTheDigestProducer(unittest.TestCase):
         """Both sides hold text -- the listener the string it read, the reader
         the file. Digesting a re-parsed structure would make the value depend
         on this Python's dict ordering rather than on the file."""
-        text = vm_inspect_policy_text(NET)
+        text = vm_inspect_policy_text("vm1", NET)
         self.assertEqual(inspect_policy_digest(text),
                          inspect_policy_digest(text))
 
     def test_a_document_that_differs_by_one_byte_digests_differently(self):
-        text = vm_inspect_policy_text(NET)
+        text = vm_inspect_policy_text("vm1", NET)
         self.assertNotEqual(inspect_policy_digest(text),
                             inspect_policy_digest(text + " "))
 
@@ -91,7 +92,7 @@ class TestTheListenerReportsWhatItLoaded(unittest.TestCase):
         return str(path)
 
     def test_the_loaded_policy_carries_the_documents_digest(self):
-        text = vm_inspect_policy_text(NET)
+        text = vm_inspect_policy_text("vm1", NET)
         policy = load_policy(self._write(text))
         self.assertEqual(policy.digest, inspect_policy_digest(text))
 
@@ -107,9 +108,9 @@ class TestTheListenerReportsWhatItLoaded(unittest.TestCase):
         one that happened to return the same bytes would pass the digest
         comparison while leaving the race wide open.
         """
-        first = vm_inspect_policy_text(NET)
-        second = vm_inspect_policy_text({"hosts": ["other.example"],
-                                         "egress": "filtered"})
+        first = vm_inspect_policy_text("vm1", NET)
+        second = vm_inspect_policy_text(
+            "vm1", {"rule": [rule("other.example")], "egress": "filtered"})
         path = self._write(first)
         opened = []
 
@@ -128,7 +129,7 @@ class TestTheListenerReportsWhatItLoaded(unittest.TestCase):
         """The status file is the only channel from a running listener to the
         host. A digest held in memory and never written is unreadable by the
         check that exists to read it."""
-        policy = load_policy(self._write(vm_inspect_policy_text(NET)))
+        policy = load_policy(self._write(vm_inspect_policy_text("vm1", NET)))
         listener = Listener([], policy=policy)
         self.assertEqual(listener.status()[INSPECT_DIGEST_KEY],
                          policy.digest)
@@ -137,8 +138,8 @@ class TestTheListenerReportsWhatItLoaded(unittest.TestCase):
         """A key that appeared only when non-empty would make "no digest" and
         "a listener older than the digest" indistinguishable, and the reader
         treats one of those as silence."""
-        listener = Listener([], policy=Policy(
-            tls="inspect", hosts=("example.com",)))
+        listener = Listener([], policy=policy_from_document(
+            {"tls": "inspect", "default": {"action": "block"}}))
         self.assertIn(INSPECT_DIGEST_KEY, listener.status())
         self.assertEqual(listener.status()[INSPECT_DIGEST_KEY], "")
 
@@ -378,7 +379,7 @@ class TestTheDiskReadsAreDefensiveToo(unittest.TestCase):
 
     def test_a_policy_document_that_is_not_text_reads_as_unknown(self):
         doc = self.dir / "inspect.json"
-        doc.write_bytes(b'{"hosts": ["\xff\xfe"]}')
+        doc.write_bytes(b'{"rules": ["\xff\xfe"]}')
         with mock.patch.object(diagnose_inspect, "inspect_policy_path",
                                return_value=str(doc)):
             self.assertIsNone(diagnose_inspect._policy_digest_on_disk("vm1"))

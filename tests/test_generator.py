@@ -3926,7 +3926,13 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["*.example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3965,7 +3971,6 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             mode = "pod"
 
             [network]
-            hosts = ["*.example.com"]
 
             [[containers]]
             name = "web"
@@ -3976,6 +3981,13 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             name = "db"
             [containers.container]
             image = "docker.io/library/postgres:latest"
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4007,11 +4019,13 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             image = "docker.io/library/alpine:latest"
 
             [network]
-            hosts = ["api.example.com"]
             ca_delivery = "env"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "*"
             host = "api.example.com"
+            path = "*"
+            action = "allow"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4035,12 +4049,14 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             image = "docker.io/library/alpine:latest"
 
             [network]
-            hosts = ["api.example.com"]
             ca_delivery = "mount"
             ca_mount_path = "/etc/ssl/certs/workload-ca.crt"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "*"
             host = "api.example.com"
+            path = "*"
+            action = "allow"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4065,11 +4081,13 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             image = "docker.io/library/alpine:latest"
 
             [network]
-            hosts = ["api.example.com"]
             ca_delivery = "image"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "*"
             host = "api.example.com"
+            path = "*"
+            action = "allow"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4107,7 +4125,13 @@ class TestGeneratorContainerEgress(unittest.TestCase):
 
             [network]
             mode = "host"
-            hosts = ["api.example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "api.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = self.run_gen()
         # Always exit 0 -- a bad config must never block boot.
@@ -4121,7 +4145,7 @@ class TestGeneratorContainerEgress(unittest.TestCase):
         combined = result.stdout + result.stderr
         self.assertIn("hostnet", combined)
         self.assertIn('mode = "host"', combined)
-        self.assertIn("[network].hosts", combined)
+        self.assertIn("[network].rule", combined)
 
     def test_host_mode_without_egress_keys_warns_about_nothing(self):
         """The warning is about the combination. A plain host-mode workload is
@@ -4165,12 +4189,18 @@ class TestGeneratorContainerEgress(unittest.TestCase):
             mode = "bridge"
 
             [network]
-            hosts = ["*.example.com"]
 
             [[containers]]
             name = "web"
             [containers.container]
             image = "docker.io/library/nginx:latest"
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         result = self.run_gen()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4227,7 +4257,13 @@ class TestGeneratorFilteredImageFetch(unittest.TestCase):
             pull = "newer"
 
             [network]
-            hosts = ["*.example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         service = self.read("workload-web.service")
         self.assertIn(f'{self.FETCH} "web" "web"\n', service)
@@ -4247,7 +4283,13 @@ class TestGeneratorFilteredImageFetch(unittest.TestCase):
             image = "docker.io/library/nginx:latest"
 
             [network]
-            hosts = ["*.example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         service = self.read("workload-pet.service")
         self.assertLess(service.index(self.FETCH),
@@ -4260,7 +4302,6 @@ class TestGeneratorFilteredImageFetch(unittest.TestCase):
             mode = "pod"
 
             [network]
-            hosts = ["*.example.com"]
 
             [[containers]]
             name = "web"
@@ -4271,6 +4312,13 @@ class TestGeneratorFilteredImageFetch(unittest.TestCase):
             name = "db"
             [containers.container]
             image = "docker.io/library/postgres:latest"
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         for cname in ("web", "db"):
             member = self.read(f"workload-stack-{cname}.service")
@@ -4288,7 +4336,13 @@ class TestGeneratorFilteredImageFetch(unittest.TestCase):
             pull = "never"
 
             [network]
-            hosts = ["*.example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
             """)
         service = self.read("workload-local.service")
         self.assertNotIn("workload-image-fetch", service)

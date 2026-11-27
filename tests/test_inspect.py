@@ -20,9 +20,8 @@ from egress_policy import (
     vm_inspect_policy,
     vm_inspect_policy_text,
     inspect_policy_path,
-    vm_policy_entries,
 )
-from moatery.inspect_document import TLS_DEFAULT, policy_governs
+from moatery.inspect_document import TLS_DEFAULT
 from moatery.inspect_policy import load_policy
 from nft_elements import (
     inspect_cgroup, inspect_cgroup_command,
@@ -40,10 +39,9 @@ from nft_constants import (
     NFT_SET_INSPECT_LIVE6, NFT_SET_EGRESS_CG, NFT_TABLE,
 )
 from config_parser import runtime_dir
-from vm_defs import vm_allowed_hosts
 from workload_addr import IP_BIN, EGRESS_IFACE
 import inspect_arm
-from tests import load_script
+from tests import load_script, rule
 
 ROOT = Path(__file__).resolve().parent.parent
 REDIRECT_SKELETON_FILE = ROOT / "nftables" / "workload-redirect.nft"
@@ -442,31 +440,28 @@ class TestHelperArmsBothTables(unittest.TestCase):
 
 
 class TestPolicyDocument(unittest.TestCase):
-    """What `hosts` means to the inspector, and what `internal` does not."""
+    """What the rules render to, and what `internal` does not add."""
 
-    def test_the_hosts_list_is_the_configured_one(self):
-        """The two enforce the same patterns by two mechanisms.
-        Generating them from one source is what keeps a redirected connection
-        and a proxied one making the same decision about the same name."""
-        net = {"hosts": ["*.example.com", "git.local"]}
-        self.assertEqual(vm_inspect_policy(net)["hosts"], vm_allowed_hosts(net))
-
-    def test_internal_hosts_are_not_added_to_the_allowlist(self):
-        """An `internal` entry names a host that is ALREADY on a list --
+    def test_internal_hosts_are_not_added_to_the_rules(self):
+        """An `internal` entry names a host a rule already allows --
         validation refuses one that is not -- and what it excepts is the
-        inspector's upstream leg from the internal drop. Adding it here would
-        make it a second, quieter way to authorise a name."""
-        net = {"hosts": ["git.local"],
+        inspector's upstream leg from the internal drop. A rule for it here
+        would make it a second, quieter way to authorise a name."""
+        net = {"rule": [rule("git.local")],
                "internal": [{"host": "git.local", "reason": "the forge"}]}
-        self.assertEqual(vm_inspect_policy(net)["hosts"], ["git.local"])
+        doc = vm_inspect_policy("web", net)
+        self.assertEqual(doc["rules"], [rule("git.local")])
+        self.assertEqual(doc["internal_expected"], ["git.local"])
 
-    def test_the_tls_mode_travels_with_the_lists(self):
-        self.assertEqual(vm_inspect_policy({})["tls"], TLS_DEFAULT)
-        self.assertEqual(vm_inspect_policy({"tls": "splice"})["tls"], "splice")
+    def test_the_tls_mode_travels_with_the_rules(self):
+        self.assertEqual(vm_inspect_policy("web", {})["tls"], TLS_DEFAULT)
+        self.assertEqual(
+            vm_inspect_policy("web", {"tls": "splice"})["tls"], "splice")
 
     def test_the_document_has_no_http2_key(self):
         """The inspector relays no HTTP/2 and refuses the key."""
-        self.assertNotIn("http2", vm_inspect_policy({"hosts": ["a.example"]}))
+        self.assertNotIn(
+            "http2", vm_inspect_policy("web", {"rule": [rule("a.example")]}))
 
     def test_the_policy_path_is_under_run_and_not_in_the_runtime_dir(self):
         """Under /run, because /run does not exist when the boot generator
@@ -479,159 +474,50 @@ class TestPolicyDocument(unittest.TestCase):
         self.assertFalse(path.startswith(f"{runtime_dir('web')}/"))
 
 
+class TestTheRulesAsWritten(unittest.TestCase):
+    """The rules reach the listener in file order with the keys written.
 
-class TestPolicyComposition(unittest.TestCase):
-    """The composition rule, which is the thing to get right.
-
-    A host with any matching `policy` entry is governed by `policy` ALONE.
-    Membership in `hosts` allowlists it and contributes no rules. The
-    permits questions are asked of the Policy the listener consults: each
-    one is rendered by vm_inspect_policy_text and read back by load_policy.
+    Ranking is moatery's; what is workloadctl's is that the document says
+    what the TOML says, so each question is asked of the Policy the listener
+    builds from vm_inspect_policy_text.
     """
 
-    def _entries(self, *items):
-        return vm_policy_entries({"policy": list(items)})
-
-    def _policy(self, *items, hosts=()):
+    def _policy(self, net):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "inspect.json"
-            path.write_text(vm_inspect_policy_text(
-                {"tls": "inspect", "hosts": list(hosts),
-                 "policy": list(items)}))
+            path.write_text(vm_inspect_policy_text("web", net))
             return load_policy(path)
 
-    def test_hosts_does_not_union_into_policy(self):
-        """The reading a careless implementation falls into, and it silently
-        destroys the feature.
+    def test_the_rules_arrive_in_file_order(self):
+        rules = [rule("a.example", method="GET", path="/v1/*"),
+                 rule("a.example", path="/v1/admin", action="block")]
+        self.assertEqual(vm_inspect_policy("web", {"rule": rules})["rules"],
+                         rules)
 
-        Under the union reading a `hosts` entry is a `policy` entry with no
-        keys, so one wildcard written for an unrelated reason -- `*.github.com`
-        for git over HTTPS -- contributes "any method, any path" to
-        `api.github.com` and the path restriction is gone. Nothing in the file
-        looks wrong, and the diff that introduced the wildcard looks like it
-        ADDED access rather than removing a restriction.
-        """
-        entry = {"host": "api.github.com", "methods": ["GET", "POST"],
-                 "paths": ["/repos/myorg/*"]}
-        self.assertTrue(policy_governs("api.github.com",
-                                       self._entries(entry)))
-        policy = self._policy(entry, hosts=["*.github.com"])
-        self.assertFalse(policy.permits("api.github.com", "GET", "/user"))
-        self.assertTrue(policy.permits(
-            "api.github.com", "GET", "/repos/myorg/thing"))
-        self.assertTrue(policy.permits("codeload.github.com", "GET", "/x"))
+    def test_a_reason_is_not_rendered(self):
+        """A guest-facing process holds no prose it might echo."""
+        net = {"rule": [rule("sum.golang.org", action="splice",
+                             reason="verifies a signed log")]}
+        self.assertNotIn("reason", vm_inspect_policy("web", net)["rules"][0])
 
-    def test_a_host_no_entry_matches_is_governed_by_nothing(self):
-        """Step 3 of the algorithm: the caller falls back to `hosts`. The
-        matcher says only that it has no rules of its own."""
-        entries = self._entries({"host": "api.example.com"})
-        self.assertEqual(policy_governs("cdn.example.com", entries), [])
-        policy = self._policy({"host": "api.example.com"},
-                              hosts=["cdn.example.com"])
-        self.assertTrue(policy.permits("cdn.example.com", "DELETE", "/x"))
-        self.assertFalse(policy.permits("other.example", "GET", "/"))
+    def test_status_appears_only_where_written(self):
+        """The document is byte-compared and digested, so a null on every
+        rule would change every workload's digest for nothing."""
+        net = {"rule": [rule("a.example"),
+                        rule("b.example", action="block", status=451)]}
+        first, second = vm_inspect_policy("web", net)["rules"]
+        self.assertNotIn("status", first)
+        self.assertEqual(second["status"], 451)
 
-    def test_methods_and_paths_inside_one_entry_are_a_cross_product(self):
-        policy = self._policy({"host": "r.example",
-                               "methods": ["GET", "POST"],
-                               "paths": ["/v2/*", "/token"]})
-        for method in ("GET", "POST"):
-            for path in ("/v2/x", "/token"):
-                self.assertTrue(policy.permits("r.example", method, path),
-                                (method, path))
-        self.assertFalse(policy.permits("r.example", "DELETE", "/token"))
-        self.assertFalse(policy.permits("r.example", "GET", "/other"))
+    def test_an_absent_default_is_a_block(self):
+        policy = self._policy({"rule": [rule("a.example", method="GET")]})
+        self.assertEqual(policy.decide("GET", "a.example", "/").action, "allow")
+        self.assertEqual(policy.decide("POST", "a.example", "/").action, "block")
+        self.assertEqual(policy.decide("GET", "b.example", "/").action, "block")
 
-    def test_entries_union_so_reordering_cannot_change_what_is_allowed(self):
-        """Union, not precedence, and that is what lets a reviewer approve an
-        added entry by asking whether IT is acceptable, never whether it
-        silently disabled a neighbour."""
-        a = {"host": "api.example.com", "methods": ["POST"],
-             "paths": ["/v1/messages"]}
-        b = {"host": "api.example.com", "methods": ["GET"],
-             "paths": ["/v1/models", "/v1/models/*"]}
-        for order in ((a, b), (b, a)):
-            policy = self._policy(*order)
-            self.assertTrue(policy.permits(
-                "api.example.com", "POST", "/v1/messages"))
-            self.assertTrue(policy.permits(
-                "api.example.com", "GET", "/v1/models/x"))
-            self.assertFalse(policy.permits(
-                "api.example.com", "POST", "/v1/models"))
-
-    def test_there_is_no_way_to_subtract(self):
-        """Looks like a bug and is not: a narrower entry cannot carve an
-        exception out of a wider one. If a host needs a hole punched in it,
-        the wide entry is what has to change."""
-        policy = self._policy(
-            {"host": "a.example", "methods": ["GET"], "paths": ["/v1/*"]},
-            {"host": "a.example", "methods": ["GET"], "paths": ["/v1/public"]})
-        self.assertTrue(policy.permits("a.example", "GET", "/v1/admin"))
-
-    def test_host_patterns_union_too(self):
-        """A specific entry does NOT override a general one -- the apex trap's
-        sibling, and why `diagnose` has to print the effective rules per host
-        rather than the file's entries."""
-        items = ({"host": "*.example.com", "methods": ["GET"],
-                  "paths": ["/*"]},
-                 {"host": "api.example.com", "methods": ["POST"],
-                  "paths": ["/v1/messages"]})
-        self.assertEqual(
-            len(policy_governs("api.example.com", self._entries(*items))), 2)
-        self.assertTrue(self._policy(*items).permits(
-            "api.example.com", "GET", "/anything"))
-
-    def test_case_sensitivity_is_per_field_and_paths_are_the_odd_one_out(self):
-        """from reading OpenSnitch's rule engine (.reference/opensnitch).
-
-        Its `Operator` carries an explicit per-rule `Sensitive` flag, which
-        exists because operators get this wrong; ours is implicit and DIFFERS
-        BY FIELD, so the only place the rule is written down is here and in
-        docs/schema-reference.toml.
-
-          host    insensitive -- both sides lowercased, trailing root dot
-                  stripped. DNS names are case-insensitive and the spelling
-                  must not become the bypass.
-          method  insensitive -- compared uppercase.
-          path    SENSITIVE -- fnmatchcase against the raw path.
-
-        The path half is RFC-correct (a URI path is case-sensitive) and is
-        still the one that surprises: a server accepting both spellings will
-        accept a request this policy refuses. Pinned in both directions so a
-        "consistency" change that lowercased paths has to be a deliberate one.
-        """
-        policy = self._policy({"host": "api.example.com",
-                               "methods": ["GET"], "paths": ["/v1/*"]})
-        self.assertTrue(policy.permits(
-            "API.Example.COM", "get", "/v1/models"))
-        self.assertTrue(policy.permits(
-            "api.example.com.", "GET", "/v1/models"))
-        self.assertFalse(policy.permits(
-            "api.example.com", "GET", "/V1/models"))
-
-    def test_an_absent_key_means_any_and_an_empty_one_would_mean_none(self):
-        """None and () are different answers and the difference is the composition rule's
-        widening trap. Collapsing them makes a single-entry host with no
-        `paths` deny everything instead of permitting everything -- wrong in
-        the safe direction, which is how it survives review."""
-        entry, = vm_policy_entries({"policy": [{"host": "a.example"}]})
-        self.assertIsNone(entry.methods)
-        self.assertIsNone(entry.paths)
-        self.assertTrue(self._policy({"host": "a.example"}).permits(
-            "a.example", "DELETE", "/anything"))
-
-    def test_the_document_states_an_absent_key_as_a_star(self):
-        """moatery refuses an entry without both keys, so the document says
-        `["*"]` where the config left one out, and never `[]`, which is none."""
-        doc = vm_inspect_policy({"policy": [
-            {"host": "a.example"},
-            {"host": "b.example", "methods": ["GET"], "paths": ["/x"]}]})
-        self.assertEqual(doc["policy"][0],
-                         {"host": "a.example", "methods": ["*"],
-                          "paths": ["*"]})
-        self.assertEqual(doc["policy"][1],
-                         {"host": "b.example", "methods": ["GET"],
-                          "paths": ["/x"]})
+    def test_a_written_default_is_carried(self):
+        policy = self._policy({"default": {"action": "allow"}})
+        self.assertEqual(policy.decide("GET", "b.example", "/").action, "allow")
 
 
 class TestRuntimeFixture(unittest.TestCase):
@@ -648,8 +534,8 @@ class TestRuntimeFixture(unittest.TestCase):
     allowlist that gained the apex would make the wildcard test pass for the
     wrong reason). These checks are text, and they run on every PR.
 
-    The names, the pair, and the apex trap are claims about `hosts`, not about
-    any proxy.
+    The names, the pair, and the apex trap are claims about a rule's host,
+    not about any proxy.
     """
 
     FIXTURE = (ROOT / "tests" / "cli_surface" / "workloads"
@@ -664,6 +550,8 @@ class TestRuntimeFixture(unittest.TestCase):
         with open(self.FIXTURE, "rb") as f:
             self.config = tomllib.load(f)
         self.net = self.config["vm"]["network"]
+        self.hosts = [r["host"] for r in self.net.get("rule", [])
+                      if r.get("action") == "allow"]
 
     def test_the_fixture_is_a_config_workloadctl_would_accept(self):
         """A fixture that fails `validate` fails at enable, inside the harness
@@ -682,8 +570,8 @@ class TestRuntimeFixture(unittest.TestCase):
         destination would no longer imply the inspector permitted it."""
         self.assertEqual(self.net.get("allow", []), [])
 
-    def test_it_carries_both_an_exact_entry_and_a_wildcard(self):
-        hosts = self.net.get("hosts", [])
+    def test_it_allows_both_an_exact_name_and_a_wildcard(self):
+        hosts = self.hosts
         self.assertTrue(any("*" in h for h in hosts),
                         f"no wildcard entry in {hosts}; the apex test needs one")
         self.assertTrue(any("*" not in h for h in hosts),
@@ -697,7 +585,7 @@ class TestRuntimeFixture(unittest.TestCase):
         explicitly would make the guest reach it for an ordinary reason and turn
         a real finding into a test that cannot fail.
         """
-        hosts = self.net.get("hosts", [])
+        hosts = self.hosts
         self.assertIn(self.WILDCARD, hosts)
         self.assertNotIn(self.APEX, hosts,
                          f"{self.APEX} is listed outright, so the apex probe "
@@ -707,7 +595,7 @@ class TestRuntimeFixture(unittest.TestCase):
         """RFC 6761 reserves `.test`. The harness points these at a local stub
         through /etc/hosts; if that setup were ever skipped, the failure has to
         be 'no upstream', never 'a different upstream'."""
-        for host in self.net.get("hosts", []):
+        for host in self.hosts:
             self.assertTrue(host.endswith(".test"),
                             f"{host!r} is not under .test, so this fixture can "
                             f"reach something real when the stub is absent")

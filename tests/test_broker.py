@@ -15,7 +15,7 @@ with the map, asserted below by its absence.
 """
 
 import importlib
-from tests import MOATERY_LIBEXEC, load_script
+from tests import MOATERY_LIBEXEC, load_script, rule
 
 # `lib/` reaches sys.path via tests/__init__, so this import follows it.
 import vm_default_seed
@@ -46,11 +46,10 @@ def cred_config(name="agent", **net):
     """A filtered VM declaring one credential-backed host."""
     base = {
         "egress": "filtered",
-        "hosts": ["api.example.test"],
         "credential": [{"name": "example-token",
                         "placeholder": "sk-000000PLACEHOLDER",
                         "env": "EXAMPLE_API_KEY"}],
-        "policy": [{"host": "api.example.test", "credential": "example-token"}],
+        "rule": [rule("api.example.test", "example-token")],
     }
     base.update(net)
     return {"workload": {"name": name}, "vm": {"network": base}}
@@ -72,7 +71,7 @@ class TestUsesCredentials(unittest.TestCase):
     def test_no_credential_blocks_means_no_instance(self):
         cfg = cred_config()
         cfg["vm"]["network"]["credential"] = []
-        cfg["vm"]["network"]["policy"] = [{"host": "api.example.test"}]
+        cfg["vm"]["network"]["rule"] = [rule("api.example.test")]
         self.assertFalse(vm_uses_credentials(cfg))
 
     def test_a_bridged_vm_gets_none_even_declaring_one(self):
@@ -173,7 +172,7 @@ class TestTheGeneratedCommand(unittest.TestCase):
 
     def test_a_host_with_no_credential_gets_no_flag(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["policy"].append({"host": "plain.example.test"})
+        cfg["vm"]["network"]["rule"].append(rule("plain.example.test"))
         self.assertEqual([v.split("=")[0] for v in self.flags(cfg)["--host"]],
                          ["api.example.test"])
 
@@ -181,9 +180,8 @@ class TestTheGeneratedCommand(unittest.TestCase):
         """Two --host flags, ONE --placeholder: the broker refuses a
         credential described twice."""
         cfg = cred_config()
-        cfg["vm"]["network"]["hosts"].append("api2.example.test")
-        cfg["vm"]["network"]["policy"].append(
-            {"host": "api2.example.test", "credential": "example-token"})
+        cfg["vm"]["network"]["rule"].append(
+            rule("api2.example.test", "example-token"))
         flags = self.flags(cfg)
         self.assertEqual(sorted(v.split("=")[0] for v in flags["--host"]),
                          ["api.example.test", "api2.example.test"])
@@ -269,9 +267,8 @@ class TestTheGeneratedUnit(unittest.TestCase):
 
     def test_one_load_credential_line_per_declared_credential(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["hosts"].append("api2.example.test")
-        cfg["vm"]["network"]["policy"].append(
-            {"host": "api2.example.test", "credential": "example-token"})
+        cfg["vm"]["network"]["rule"].append(
+            rule("api2.example.test", "example-token"))
         lines = [ln for ln in self.unit(cfg).splitlines()
                  if ln.startswith("LoadCredentialEncrypted=")]
         self.assertEqual(lines, [
@@ -378,7 +375,7 @@ class TestTheVmUnitWaitsForIt(unittest.TestCase):
     def test_a_workload_without_one_does_not(self):
         cfg = cred_config()
         cfg["vm"]["network"]["credential"] = []
-        cfg["vm"]["network"]["policy"] = [{"host": "api.example.test"}]
+        cfg["vm"]["network"]["rule"] = [rule("api.example.test")]
         self.assertNotIn("workload-agent-broker.service", self.vm_unit(cfg))
 
 
@@ -411,7 +408,7 @@ class TestTheRunFile(unittest.TestCase):
         rather than left behind holding material nothing selects."""
         cfg = cred_config()
         cfg["vm"]["network"]["credential"] = []
-        cfg["vm"]["network"]["policy"] = [{"host": "api.example.test"}]
+        cfg["vm"]["network"]["rule"] = [rule("api.example.test")]
         entry = self.files(cfg)["workload-agent-broker.service"]
         self.assertFalse(entry.emitted)
 
@@ -449,8 +446,8 @@ class TestTheGuestHalf(unittest.TestCase):
         cfg["vm"]["network"]["credential"].append(
             {"name": "second-token", "placeholder": "sk-2",
              "env": "EXAMPLE_API_KEY"})
-        cfg["vm"]["network"]["policy"].append(
-            {"host": "api.example.test", "credential": "second-token"})
+        cfg["vm"]["network"]["rule"].append(
+            rule("api.example.test", "second-token"))
         errors = validate_vm_network(cfg["vm"]["network"])
         self.assertTrue(any("used by two" in e for e in errors), errors)
 
@@ -476,35 +473,32 @@ class TestAWildcardHostCannotBeBrokered(unittest.TestCase):
 
     def test_it_is_refused(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["hosts"] = ["*.example.test"]
-        cfg["vm"]["network"]["policy"] = [
-            {"host": "*.example.test", "credential": "example-token"}]
+        cfg["vm"]["network"]["rule"] = [
+            rule("*.example.test", "example-token")]
         errors = validate_vm_network(cfg["vm"]["network"])
-        self.assertTrue(any("per exact Host" in e for e in errors), errors)
+        self.assertTrue(any("is a pattern" in e for e in errors), errors)
 
     def test_a_wildcard_without_a_credential_is_still_fine(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["hosts"] = ["*.example.test", "api.example.test"]
-        cfg["vm"]["network"]["policy"] = [
-            {"host": "*.example.test"},
-            {"host": "api.example.test", "credential": "example-token"}]
+        cfg["vm"]["network"]["rule"] = [
+            rule("*.example.test"),
+            rule("api.example.test", "example-token")]
         errors = validate_vm_network(cfg["vm"]["network"])
-        self.assertFalse([e for e in errors if "per exact Host" in e], errors)
+        self.assertFalse([e for e in errors if "is a pattern" in e], errors)
 
 
 class TestBrokerHosts(unittest.TestCase):
 
     def test_only_credential_backed_entries_appear(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["policy"].append({"host": "plain.example.test"})
+        cfg["vm"]["network"]["rule"].append(rule("plain.example.test"))
         self.assertEqual(vm_broker_hosts(cfg),
                          [("api.example.test", "example-token")])
 
     def test_file_order_is_preserved(self):
         cfg = cred_config()
-        cfg["vm"]["network"]["hosts"].append("api2.example.test")
-        cfg["vm"]["network"]["policy"].insert(
-            0, {"host": "api2.example.test", "credential": "example-token"})
+        cfg["vm"]["network"]["rule"].insert(
+            0, rule("api2.example.test", "example-token"))
         self.assertEqual([h for h, _c in vm_broker_hosts(cfg)],
                          ["api2.example.test", "api.example.test"])
 
@@ -635,8 +629,8 @@ from moatery.egress_record import (
     Where,
 )
 from egress_policy import vm_inspect_policy_text
-from moatery.inspect_document import VmPolicyEntry
-from moatery.inspect_policy import Policy, load_policy
+from moatery.egress_record import DROP_BLOCKED
+from moatery.inspect_policy import load_policy, policy_from_document
 from moatery import egress_relay
 from moatery.egress_upstream import Upstream
 from moatery import inspect_http
@@ -726,9 +720,10 @@ class _BrokerRig(unittest.TestCase):
         far.settimeout(3.0)
         return near, far
 
-    def _policy(self, entries, hosts=()):
-        return Policy(tls="splice", hosts=tuple(hosts),
-                          policy=tuple(entries))
+    def _policy(self, rules):
+        return policy_from_document(
+            {"tls": "inspect", "default": {"action": "block"},
+             "rules": list(rules)})
 
     def _serve(self, policy, request, responses=(), refuse=False,
                record=False):
@@ -794,9 +789,8 @@ def _where():
                  cid="abc", plane="cleartext")
 
 
-BROKERED = VmPolicyEntry(host="api.provider", methods=None, paths=None,
-                         credential="provider-key")
-PLAIN = VmPolicyEntry(host="plain.example", methods=None, paths=None)
+BROKERED = rule("api.provider", "provider-key")
+PLAIN = rule("plain.example")
 
 _GET_BROKERED = (b"GET /v1/models HTTP/1.1\r\nHost: api.provider\r\n\r\n")
 _GET_PLAIN = (b"GET / HTTP/1.1\r\nHost: plain.example\r\n\r\n")
@@ -839,13 +833,12 @@ class TestTheBrokeredRequestGoesToTheBroker(_BrokerRig):
         permits GET only, so a POST is refused and nothing is dialled -- if
         the branch ran first, the broker would attach a key to a request this
         workload's own policy denies."""
-        entry = VmPolicyEntry(host="api.provider", methods=("GET",),
-                              paths=None, credential="provider-key")
+        entry = rule("api.provider", "provider-key", method="GET")
         log, dialled, snap, _ = self._serve(
             self._policy([entry]),
             b"POST /v1/models HTTP/1.1\r\nHost: api.provider\r\n\r\n")
         self.assertEqual(dialled, [])
-        self.assertEqual(snap["drop_reasons"]["not permitted by policy"], 1)
+        self.assertEqual(snap["drop_reasons"][DROP_BLOCKED], 1)
         self.assertEqual(snap["credentialed"], 0)
 
 
@@ -1035,24 +1028,25 @@ class TestTheListenerReadsTheCredentialFromTheDocument(unittest.TestCase):
     def _load(self, net):
         with tempfile.TemporaryDirectory(prefix="policy-") as tmp:
             path = Path(tmp) / "policy.json"
-            path.write_text(vm_inspect_policy_text(net))
+            path.write_text(vm_inspect_policy_text("agent", net))
             return load_policy(str(path))
 
     def test_the_credential_survives_the_round_trip(self):
+        """As the broker's id for it, which is what the broker accepts."""
         policy = self._load({
-            "policy": [{"host": "api.provider", "credential": "provider-key"}],
+            "rule": [rule("api.provider", "provider-key")],
             "credential": [{"name": "provider-key", "env": "PROVIDER_KEY",
                             "placeholder": "sk-placeholder"}],
         })
-        self.assertEqual(policy.credential_for("api.provider"), "provider-key")
+        self.assertEqual(policy.credential_for("api.provider"),
+                         broker_credential("agent", "provider-key")[1])
 
-    def test_a_host_with_no_entry_has_no_credential(self):
-        policy = self._load({"hosts": ["plain.example"]})
+    def test_a_host_with_no_rule_has_no_credential(self):
+        policy = self._load({"rule": [rule("other.example")]})
         self.assertIsNone(policy.credential_for("plain.example"))
 
-    def test_an_unbrokered_entry_has_no_credential(self):
-        policy = self._load({
-            "policy": [{"host": "plain.example", "methods": ["GET"]}]})
+    def test_an_unbrokered_rule_has_no_credential(self):
+        policy = self._load({"rule": [rule("plain.example", method="GET")]})
         self.assertIsNone(policy.credential_for("plain.example"))
 
     def test_a_hand_edited_document_with_a_non_string_is_refused(self):
@@ -1063,23 +1057,20 @@ class TestTheListenerReadsTheCredentialFromTheDocument(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="policy-") as tmp:
             path = Path(tmp) / "policy.json"
             path.write_text(json.dumps({
-                "tls": "inspect", "hosts": [],
-                "policy": [{"host": "api.provider", "methods": ["*"],
-                            "paths": ["*"], "credential": 7}]}))
-            with self.assertRaisesRegex(ValueError, "'credential'"):
+                "tls": "inspect", "default": {"action": "block"},
+                "rules": [rule("api.provider", 7)]}))
+            with self.assertRaisesRegex(ValueError, "credential 7"):
                 load_policy(str(path))
 
-    def test_the_first_governing_entry_that_carries_one_wins(self):
-        """`validate` refuses two entries that match one host and disagree, so
-        this is unreachable from a generated document. It is reached from a
-        hand-edited one, and first-match is deterministic and matches the
-        order the file states -- an arbitrary pick would make an editing
-        mistake behave differently on different boots."""
-        policy = Policy(
-            tls="inspect", hosts=(),
-            policy=(VmPolicyEntry("api.provider", None, ("/a",), None),
-                    VmPolicyEntry("api.provider", None, ("/b",), "second")))
-        self.assertEqual(policy.credential_for("api.provider"), "second")
+    def test_two_credentials_for_one_host_are_refused(self):
+        """The broker holds one key per host, so a hand-edited document
+        naming two is refused at the start rather than keyed by whichever
+        rule decides."""
+        with self.assertRaises(ValueError):
+            policy_from_document({
+                "tls": "inspect", "default": {"action": "block"},
+                "rules": [rule("api.provider", "first", path="/a"),
+                          rule("api.provider", "second", path="/b")]})
 
 
 class TestTheBrokerEndpointComesFromTheUid(unittest.TestCase):
@@ -1267,7 +1258,7 @@ class TestTheRetiredKeyIsARefusal(unittest.TestCase):
         to the schema doc for a key that is no longer in it."""
         message = " ".join(self._errors(broker=True))
         self.assertIn("[[vm.network.credential]]", message)
-        self.assertIn("[[vm.network.policy]]", message)
+        self.assertIn("[[vm.network.rule]]", message)
         self.assertIn("credential", message)
 
     def test_it_is_refused_on_a_bridged_vm_as_well(self):
@@ -1374,7 +1365,7 @@ class TestTheBrokerAddressIsExemptedFromTheInternalDrop(unittest.TestCase):
 
 
 def _cred_net(policy, credential):
-    return {"egress": "filtered", "credential": credential, "policy": policy}
+    return {"egress": "filtered", "credential": credential, "rule": policy}
 
 
 class TestTheProvidersAuthConvention(unittest.TestCase):
@@ -1389,7 +1380,7 @@ class TestTheProvidersAuthConvention(unittest.TestCase):
     """
 
     def _flags(self, credential, policy=None):
-        policy = policy or [{"host": "api.x.test", "credential": "k"}]
+        policy = policy or [rule("api.x.test", "k")]
         config = {"workload": {"name": "agent"},
                   "vm": {"network": _cred_net(policy, credential)}}
         self.assertEqual(
@@ -1431,7 +1422,7 @@ class TestTheProvidersAuthConvention(unittest.TestCase):
         for bad in ("X-Key: oops", "X Key", "X-Key\nInjected", ""):
             with self.subTest(header=bad):
                 errors = validate_vm_network(_cred_net(
-                    [{"host": "api.x.test", "credential": "k"}],
+                    [rule("api.x.test", "k")],
                     [{"name": "k", "placeholder": "P", "env": "E",
                       "auth_header": bad}]))
                 self.assertTrue(any("auth_header" in e for e in errors), bad)
@@ -1445,7 +1436,7 @@ class TestTheProvidersAuthConvention(unittest.TestCase):
                     "Transfer-Encoding", "Proxy-Authorization"):
             with self.subTest(header=bad):
                 errors = validate_vm_network(_cred_net(
-                    [{"host": "api.x.test", "credential": "k"}],
+                    [rule("api.x.test", "k")],
                     [{"name": "k", "placeholder": "P", "env": "E",
                       "auth_header": bad}]))
                 self.assertTrue(any("auth_header" in e for e in errors), bad)
@@ -1459,7 +1450,7 @@ class TestTheProvidersAuthConvention(unittest.TestCase):
                     "Bearer {"):
             with self.subTest(fmt=bad):
                 errors = validate_vm_network(_cred_net(
-                    [{"host": "api.x.test", "credential": "k"}],
+                    [rule("api.x.test", "k")],
                     [{"name": "k", "placeholder": "P", "env": "E",
                       "auth_format": bad}]))
                 self.assertTrue(any("auth_format" in e for e in errors), bad)
@@ -1491,10 +1482,8 @@ class TestOneFlagPerHost(unittest.TestCase):
                     [{"name": "k", "placeholder": "P", "env": "E"}])}}
 
     def test_two_entries_for_one_host_emit_one_flag(self):
-        policy = [{"host": "api.x.test", "credential": "k",
-                   "paths": ["/v1/*"], "methods": ["GET"]},
-                  {"host": "api.x.test", "credential": "k",
-                   "paths": ["/v2/*"], "methods": ["POST"]}]
+        policy = [rule("api.x.test", "k", method="GET", path="/v1/*"),
+                  rule("api.x.test", "k", method="POST", path="/v2/*")]
         config = self._config(policy)
         self.assertEqual(validate_vm_network(config["vm"]["network"]), [],
                          "the fixture is refused, so the command is untested")
@@ -1508,8 +1497,8 @@ class TestOneFlagPerHost(unittest.TestCase):
     def test_two_hosts_still_get_two_flags(self):
         """The collapse must be on the host, not on the credential: two hosts
         sharing one credential are two upstreams."""
-        policy = [{"host": "a.x.test", "credential": "k"},
-                  {"host": "b.x.test", "credential": "k"}]
+        policy = [rule("a.x.test", "k"),
+                  rule("b.x.test", "k")]
         flags = flags_of(vm_broker_command(self._config(policy), UID_MIN + 7))
         self.assertEqual(sorted(v.split("=")[0] for v in flags["--host"]),
                          ["a.x.test", "b.x.test"])

@@ -27,12 +27,10 @@ Concretely, the three things only a host answers:
     split is driven rather than assumed.
 
 WHY ITS OWN GUEST rather than reusing inspect_rig's. The policy this rig needs
-is not the policy that rig needs: `rules` is only interesting where a
-[[vm.network.policy]] entry governs a host, because the composition rule (a
-governed host is governed by THOSE ENTRIES ALONE, with `hosts` not consulted for
-it) is the one thing the report exists to make visible. inspect_rig's arms
-differ by one line on purpose and adding a policy entry to either would spoil
-that.
+is not the policy that rig needs: `rules` is only interesting where more than
+one rule names a host, because which rule decides a request is the one thing
+the report exists to make visible. inspect_rig's arms differ by one table on
+purpose and adding a rule to either would spoil that.
 
 Not in `just test` and not in the runtime harness: it needs root, /dev/kvm, and the
 INSTALLED RPM — `workloadctl` and `workload-exporter` are invoked by name, off
@@ -60,14 +58,11 @@ NAME = "wlrep-probe"
 # is only a finding if some other workload in the same run got some.
 PLAIN = "wlrep-plain"
 
-# The three hosts the policy names, and each is a different arm of the composition rule:
-#   ALLOWED   is in `hosts` and in no policy entry -- allowlisted, any method,
-#             any path.
-#   GOVERNED  is in `hosts` AND has two policy entries. The report must say the
-#             allowlist is not consulted for it and print BOTH entries, because
-#             they union and neither overrides the other.
-#   UNLISTED  is on no list at all -- refused, and the sentence has to name the
-#             two lists that admit rather than "no list names this host".
+# Three hosts, and each is decided a different way:
+#   ALLOWED   one rule allows every request to it, so that rule decides it.
+#   GOVERNED  two rules, one per method and path, so it is decided request by
+#             request; the report must print BOTH.
+#   UNLISTED  no rule names it, so `default` (a block) decides it.
 ALLOWED = "example.com"
 GOVERNED = "api.example.com"
 UNLISTED = "unlisted.invalid"
@@ -195,41 +190,34 @@ def toml_for(arm):
         lines.append('egress = "open"')
         return "\n".join(lines) + "\n"
     # EVERY [vm.network] SCALAR FIRST. A scalar written below a
-    # [[vm.network.policy]] table belongs to that table, not to the section --
-    # [[toml-subtable-ordering-footgun]], and the schema doc's own ordering
-    # invites it. The failure is silent: the config parses, and the workload
-    # gets a policy entry with a stray key and no `hosts` at all.
+    # [[vm.network.rule]] table belongs to that table, not to the section.
     lines += [
         'egress = "filtered"',
-        f'hosts = ["{ALLOWED}", "{GOVERNED}"]',
         "",
         "[[vm.network.allow]]",
         f'address = "{DNS_ALLOW}"',
         'reason  = "the guest needs a resolver to reach at all"',
         "",
-        # Two entries over one host, which is the whole point: they UNION and
-        # neither overrides the other, so `rules` has to print both against the
-        # one name. One entry would be indistinguishable from a report that
-        # simply echoed the file.
-        #
-        # BOTH KEYS ON BOTH ENTRIES, and not for symmetry: `validate` refuses
-        # overlapping entries that omit one, because an omitted key means ANY
-        # and so the omitting entry silently permits everything its sibling was
-        # narrowed to forbid. Written the natural way -- one entry for methods,
-        # one for paths -- this rig fails at `enable` with no VM ever booted,
-        # which looks nothing like the thing under test.
-        # [[manual-rigs-decay-against-schema-changes]] is that failure, and
-        # this file was caught by running validate_workload_config() over its
-        # own generated TOML before it ever reached a host.
-        "[[vm.network.policy]]",
-        f'host    = "{GOVERNED}"',
-        'methods = ["GET"]',
-        'paths   = ["/v1/*"]',
+        "[[vm.network.rule]]",
+        'method = "*"',
+        f'host = "{ALLOWED}"',
+        'path = "*"',
+        'action = "allow"',
         "",
-        "[[vm.network.policy]]",
-        f'host    = "{GOVERNED}"',
-        'methods = ["POST"]',
-        'paths   = ["/v2/*"]',
+        # Two rules over one host, which is the whole point: `rules` has to
+        # print both against the one name. One rule would be
+        # indistinguishable from a report that simply echoed the file.
+        "[[vm.network.rule]]",
+        'method = "GET"',
+        f'host = "{GOVERNED}"',
+        'path = "/v1/*"',
+        'action = "allow"',
+        "",
+        "[[vm.network.rule]]",
+        'method = "POST"',
+        f'host = "{GOVERNED}"',
+        'path = "/v2/*"',
+        'action = "allow"',
     ]
     return "\n".join(lines) + "\n"
 
@@ -284,11 +272,11 @@ def drive_traffic():
     say("== driving traffic ==")
     codes = {}
     for label, script in (
-        # Allowlisted, no policy entry: relayed to a real origin, and it moves
+        # One rule allows it: relayed to a real origin, and it moves
         # `terminated`. The only probe with a live upstream.
         ("allowed", f"https://{ALLOWED}/"),
-        # Governed by both policy entries. NOTHING SERVES THIS NAME -- it is
-        # allowlisted and governed on paper and has no upstream at all -- so
+        # Decided by its two rules. NOTHING SERVES THIS NAME -- it is allowed
+        # on paper and has no upstream at all -- so
         # both governed probes end 502 at the dial, not as policy decisions.
         # That is not a defect in the probe: reaching the upstream at all is
         # what proves the host was ADMITTED, and the contrast with the unlisted
@@ -297,11 +285,11 @@ def drive_traffic():
         # on a stub origin built to answer it; this rig owns the reporting.
         ("governed-permitted", f"https://{GOVERNED}/v1/ping"),
         ("governed-denied", f"https://{GOVERNED}/v9/ping"),
-        # On no list at all. --resolve rather than DNS: the synthesising
-        # resolver answers only for names the lists carry, so an unlisted name
+        # Named by no rule. --resolve rather than DNS: the synthesising
+        # resolver answers only for names the rules carry, so an unlisted name
         # never resolves and never becomes a connection -- the drop would be
         # the RESOLVER's, not the inspector's, and the inspector's
-        # "not allowlisted" counter would stay at zero. Every egress port is
+        # blocked counter would stay at zero. Every egress port is
         # redirected, so any address reaches the listener and the SNI decides.
         ("unlisted", f"--resolve {UNLISTED}:443:{PROBE_ADDR} https://{UNLISTED}/"),
     ):
@@ -320,8 +308,8 @@ def drive_traffic():
            codes.get("allowed") == "200",
            f"{ALLOWED} -> {codes.get('allowed')}")
     # ADMISSION, read off the difference between the two refusals. A governed
-    # host is dialled and fails at the upstream (502); a host on no list never
-    # gets that far and is refused at the allowlist (403). One code each way is
+    # host is dialled and fails at the upstream (502); a host no rule names
+    # never gets that far and is blocked by `default` (403). One code each way is
     # the whole of what separates "admitted, then broke" from "never admitted",
     # and it is the distinction an operator brings `rules` to answer.
     record("a GOVERNED host is admitted — it reaches the dial and fails there, "
@@ -347,32 +335,31 @@ def rules_checks():
            # "config" because there is no /run file to prefer.
            next((line.strip() for line in out.splitlines()
                  if "document" in line), out[:120]))
-    record("an allowlisted host is admitted and terminated",
-           "matched by" in out and "terminated and parsed" in out,
-           out.strip().splitlines()[-1][:120] if out.strip() else "(no output)")
+    decided = next((ln.strip() for ln in out.splitlines()
+                    if ln.strip().startswith("decided")), out[:120])
+    record("a host one rule decides names that rule and its action",
+           "every request, by" in decided and decided.endswith("allow"),
+           decided)
 
     p = cli("rules", NAME, GOVERNED)
     out = p.stdout
-    record("a governed host says the allowlist is NOT consulted",
-           "allowlist is NOT consulted" in out,
-           "; ".join(ln.strip() for ln in out.splitlines() if "policy" in ln)[:160])
-    record("BOTH governing entries are printed, because they union",
-           out.count("methods:") >= 2,
-           f"{out.count('methods:')} entry line(s)")
-    wrote = all(t in out for t in ("GET", "/v1/*", "POST", "/v2/*"))
-    record("the entries are the ones the TOML wrote, both of them",
-           wrote,
-           "GET /v1/* POST /v2/* all present" if wrote else out[:200])
+    record("a host two rules divide is decided request by request",
+           "request by request" in out,
+           next((ln.strip() for ln in out.splitlines()
+                 if ln.strip().startswith("decided")), out[:120]))
+    rows = [ln.split() for ln in out.splitlines()
+            if GOVERNED in ln.split()[1:2]]
+    wrote = {(r[0], r[2]) for r in rows} >= {("GET", "/v1/*"),
+                                            ("POST", "/v2/*")}
+    record("BOTH rules are printed, as the TOML wrote them",
+           wrote, "; ".join(" ".join(r) for r in rows)[:200])
 
     p = cli("rules", NAME, UNLISTED)
     out = p.stdout
-    record("an unlisted host is refused",
-           "refused" in out,
-           next((ln.strip() for ln in out.splitlines() if "refused" in ln),
-                out[:120]))
-    record("the refusal names the two lists that admit",
-           "`hosts`" in out and "policy entry" in out,
-           "names hosts and policy" if "`hosts`" in out else out[:160])
+    decided = next((ln.strip() for ln in out.splitlines()
+                    if ln.strip().startswith("decided")), out[:120])
+    record("a host no rule names is decided by default, a block",
+           "by default: block" in decided, decided)
 
     p = cli("rules", NAME)
     out = p.stdout
@@ -389,9 +376,9 @@ def rules_checks():
            doc.get("origin") == "disk"
            and str(doc.get("path", "")).startswith("/run/workload-vm/"),
            f"origin={doc.get('origin')} path={doc.get('path')}")
-    record("--json reports no unreadable policy elements",
-           doc.get("unreadable_policy_elements") == 0,
-           f"unreadable={doc.get('unreadable_policy_elements')}")
+    record("--json reports the default as written: absent, a block",
+           (doc.get("default") or {}).get("action") == "block",
+           f"default={doc.get('default')}")
 
     p = cli("rules", PLAIN)
     record("an unfiltered workload is refused with a nonzero code",

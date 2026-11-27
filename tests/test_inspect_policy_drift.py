@@ -33,6 +33,7 @@ import cmd_drift  # noqa: E402
 import inspect_arm  # noqa: E402
 from egress_policy import vm_inspect_policy, vm_inspect_policy_text
 from egress_policy import container_inspect_policy_text
+from tests import rule
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +44,12 @@ image = "x.qcow2"
 
 [vm.network]
 egress = "filtered"
-hosts = ["api.example.com"]
+
+[[vm.network.rule]]
+method = "*"
+host = "api.example.com"
+path = "*"
+action = "allow"
 '''
 
 # The container shapes. A container writes its policy document to the same
@@ -53,9 +59,18 @@ _CONTAINER_INSPECTED = '''\
 [container]
 image = "example.test/img"
 
-[network]
-hosts = ["api.example.com"]
+[[network.rule]]
+method = "*"
+host = "api.example.com"
+path = "*"
+action = "splice"
+reason = "fixture"
 '''
+
+
+def _container_net(host):
+    return {"rule": [rule(host, action="splice", reason="fixture")]}
+
 
 _CONTAINER_PLAIN = '''\
 [container]
@@ -69,26 +84,27 @@ class TestThereIsOneRenderer(unittest.TestCase):
     read. So the bytes come from one function."""
 
     def test_the_text_is_the_document_json_encoded(self):
-        net = {"hosts": ["b.example.com", "a.example.com"], "tls": "inspect"}
-        text = vm_inspect_policy_text(net)
-        self.assertEqual(json.loads(text), vm_inspect_policy(net))
+        net = {"rule": [rule("b.example.com"), rule("a.example.com")],
+               "tls": "inspect"}
+        text = vm_inspect_policy_text("demo", net)
+        self.assertEqual(json.loads(text), vm_inspect_policy("demo", net))
 
     def test_the_text_ends_in_a_newline(self):
         # A text file ends in one; without it every hunk of the drift diff
         # carries "\\ No newline at end of file".
-        self.assertTrue(vm_inspect_policy_text({}).endswith("\n"))
+        self.assertTrue(vm_inspect_policy_text("demo", {}).endswith("\n"))
 
     def test_the_keys_are_sorted(self):
         # The document has to be a pure function of the TOML, and dict order
         # is not.
-        text = vm_inspect_policy_text({"hosts": ["a"]})
+        text = vm_inspect_policy_text("demo", {"rule": [rule("a")]})
         keys = [line.split('"')[1] for line in text.splitlines()
                 if line.startswith('  "')]
         self.assertEqual(keys, sorted(keys))
 
     def test_write_policy_writes_exactly_that_text(self):
         """The gate. Not a source pin: the file is written and read back."""
-        net = {"egress": "filtered", "hosts": ["api.example.com"]}
+        net = {"egress": "filtered", "rule": [rule("api.example.com")]}
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "inspect.json")
             with mock.patch.object(inspect_arm, "inspect_policy_path",
@@ -97,7 +113,8 @@ class TestThereIsOneRenderer(unittest.TestCase):
                  mock.patch.object(inspect_arm.pwd, "getpwnam",
                                    lambda _n: mock.Mock(pw_gid=10000)):
                 inspect_arm.write_policy(inspect_arm.VM, "demo", net)
-            self.assertEqual(Path(path).read_text(), vm_inspect_policy_text(net))
+            self.assertEqual(Path(path).read_text(),
+                             vm_inspect_policy_text("demo", net))
 
 
 class _PolicyDriftCase(unittest.TestCase):
@@ -129,7 +146,7 @@ class _PolicyDriftCase(unittest.TestCase):
             import tomllib
             with open(self.cfg / name / "workload.toml", "rb") as f:
                 net = tomllib.load(f)["vm"]["network"]
-            text = vm_inspect_policy_text(net)
+            text = vm_inspect_policy_text(name, net)
         (d / "inspect.json").write_text(text)
         return d / "inspect.json"
 
@@ -171,7 +188,7 @@ class TestWhatCountsAsDrift(_PolicyDriftCase):
         """
         self._config("cwl", _CONTAINER_INSPECTED)
         self._document("cwl", container_inspect_policy_text(
-            {"hosts": ["api.example.com"]}))
+            "cwl", _container_net("api.example.com")))
         self.assertEqual(cmd_drift.collect_policy_drift(), [])
 
     def test_an_inspected_containers_STALE_document_is_reported(self):
@@ -181,7 +198,7 @@ class TestWhatCountsAsDrift(_PolicyDriftCase):
         listener looked exactly like a healthy workload."""
         self._config("cwl", _CONTAINER_INSPECTED)
         self._document("cwl", container_inspect_policy_text(
-            {"hosts": ["stale.example.com"]}))
+            "cwl", _container_net("stale.example.com")))
         diffs = cmd_drift.collect_policy_drift()
         self.assertEqual([f for f, _, _ in diffs], ["cwl/inspect.json"])
         self.assertIn("stale.example.com", diffs[0][1])
@@ -190,7 +207,7 @@ class TestWhatCountsAsDrift(_PolicyDriftCase):
     def test_a_container_is_compared_against_the_CONTAINER_renderer(self):
         """The reason routing the predicate alone was refused.
 
-        A hosts-only container is "splice" by the three-step ladder and the VM
+        A splices-only container is "splice" by the tls ladder and the VM
         renderer would default the same TOML to "inspect". Comparing a
         container's document against the VM render would report drift on every
         inspected container on the fleet -- forever, and unclearable -- which
@@ -198,17 +215,17 @@ class TestWhatCountsAsDrift(_PolicyDriftCase):
         """
         self._config("cwl", _CONTAINER_INSPECTED)
         self._document("cwl", container_inspect_policy_text(
-            {"hosts": ["api.example.com"]}))
+            "cwl", _container_net("api.example.com")))
         self.assertEqual(cmd_drift.collect_policy_drift(), [])
         self.assertIn('"tls": "splice"', container_inspect_policy_text(
-            {"hosts": ["api.example.com"]}))
+            "cwl", _container_net("api.example.com")))
 
     def test_an_uninspected_containers_leftover_document_is_still_an_orphan(self):
         """The other side of the skip above. A container that has no [network]
         trigger should have no document, so one on disk is the same stale-file
         condition a de-filtered VM leaves and must still be reported."""
         self._config("cwl", _CONTAINER_PLAIN)
-        self._document("cwl", '{"hosts": ["example.com"]}\n')
+        self._document("cwl", '{"rules": []}\n')
         diffs = cmd_drift.collect_policy_drift()
         self.assertEqual([f for f, _, _ in diffs], ["cwl/inspect.json"])
         self.assertEqual(diffs[0][2], "")

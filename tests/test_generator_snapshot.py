@@ -399,7 +399,20 @@ FIXTURES = {
 
             [network]
             mode = "pasta"
-            hosts = ["example.test", "*.example.test"]
+
+            [[network.rule]]
+            method = "*"
+            host = "example.test"
+            path = "*"
+            action = "splice"
+            reason = "fixture; a workload that decrypts nothing"
+
+            [[network.rule]]
+            method = "*"
+            host = "*.example.test"
+            path = "*"
+            action = "splice"
+            reason = "fixture; a workload that decrypts nothing"
 
             [[network.internal]]
             host = "example.test"
@@ -407,7 +420,7 @@ FIXTURES = {
         """),
     ],
 
-    # Container egress, terminating. A policy entry moves the workload to
+    # Container egress, terminating. A rule that allows moves the workload to
     # inspect, which is what makes ca_delivery required and what puts the
     # CA environment onto the container. Here for systemd-analyze verify above
     # all: this is the only container fixture emitting an inspect unit pair
@@ -422,7 +435,6 @@ FIXTURES = {
 
             [network]
             mode = "pasta"
-            hosts = ["example.test"]
             ca_delivery = "env"
 
             [[network.allow]]
@@ -430,10 +442,11 @@ FIXTURES = {
             port = 2222
             reason = "fixture; the non-80/443 surface, so wl_allow* is armed too"
 
-            [[network.policy]]
+            [[network.rule]]
+            method = "GET"
             host = "example.test"
-            methods = ["GET"]
-            paths = ["/v1/*"]
+            path = "/v1/*"
+            action = "allow"
         """),
     ],
 
@@ -499,15 +512,17 @@ FIXTURES = {
 
             [vm.network]
             egress = "filtered"
-            hosts = ["api.example.test"]
 
             [[vm.network.credential]]
             name = "example-token"
             placeholder = "sk-000000000000PLACEHOLDER"
             env = "EXAMPLE_API_KEY"
 
-            [[vm.network.policy]]
+            [[vm.network.rule]]
+            method = "*"
             host = "api.example.test"
+            path = "*"
+            action = "allow"
             credential = "example-token"
         """),
     ],

@@ -460,15 +460,22 @@ def toml_for():
         # Filtered on purpose: an open guest resyncs over NTP and measures
         # nothing. See the module docstring.
         'egress = "filtered"',
-        # `hosts` is what turns the INSPECTOR on, and the inspector is what
-        # mints. Without it measurement 7 has no mint path to drive and the rig
-        # measures the clock without ever measuring what the clock breaks.
-        f'hosts = {json.dumps(REACHABLE_HOSTS)}',
         "",
         "[[vm.network.allow]]",
         f'address = "{DNS_ALLOW}"',
         'reason  = "the rig\'s guest needs a resolver to reach at all"',
-    ]) + "\n"
+    ] + [line for host in REACHABLE_HOSTS for line in (
+        # The allow rules are what turn the INSPECTOR on, and the inspector
+        # is what mints. Without them measurement 7 has no mint path to drive
+        # and the rig measures the clock without ever measuring what the
+        # clock breaks.
+        "",
+        "[[vm.network.rule]]",
+        'method = "*"',
+        f'host = "{host}"',
+        'path = "*"',
+        'action = "allow"',
+    )]) + "\n"
 
 
 def preflight():

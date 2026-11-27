@@ -69,7 +69,13 @@ name = "{name}"
 image = "example.com/test:latest"
 
 [network]
-hosts = ["example.test"]
+
+[[network.rule]]
+method = "*"
+host = "example.test"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 

@@ -45,12 +45,18 @@ name = "capp"
 image = "localhost/app:latest"
 
 [network]
-hosts = ["example.invalid"]
 
 [[network.allow]]
 host   = "svc.invalid"
 port   = 8888
 reason = "a service on a port no redirect touches"
+
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 # An address entry cannot drift: there is no resolution to go stale. Its
@@ -64,12 +70,18 @@ name = "cappaddr"
 image = "localhost/app:latest"
 
 [network]
-hosts = ["example.invalid"]
 
 [[network.allow]]
 address = "203.0.113.9"
 port    = 8888
 reason  = "a literal, which has nothing to re-resolve"
+
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 # Filtered, inspected, and with no `allow` at all: the check has nothing to
@@ -82,7 +94,13 @@ name = "cnone"
 image = "localhost/app:latest"
 
 [network]
-hosts = ["example.invalid"]
+
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 VM_TOML = """\
@@ -96,11 +114,16 @@ image = "https://example.invalid/cloud.qcow2"
 
 [vm.network]
 egress = "filtered"
-hosts = ["example.invalid"]
 
 [[vm.network.allow]]
 address = "svc.invalid:8888"
 reason  = "the VM spelling of the same entry"
+
+[[vm.network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "allow"
 """
 
 

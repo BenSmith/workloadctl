@@ -54,16 +54,19 @@ volumes = ["./home:/home/ben"]
 
 [vm.network]
 egress = "filtered"
-hosts = ["api.example.test"]
 
 [[vm.network.credential]]
 name = "example-token"
 placeholder = "sk-000000PLACEHOLDER"
 env = "EXAMPLE_API_KEY"
 
-[[vm.network.policy]]
+[[vm.network.rule]]
+method = "*"
 host = "api.example.test"
+path = "*"
+action = "allow"
 credential = "example-token"
+
 """
 
 FILTERED_CONTAINER = """\
@@ -74,7 +77,6 @@ name = "fct"
 image = "docker.io/library/nginx:latest"
 
 [network]
-hosts = ["api.example.test"]
 ca_delivery = "env"
 
 [[network.credential]]
@@ -82,9 +84,13 @@ name = "example-token"
 placeholder = "sk-000000PLACEHOLDER"
 env = "EXAMPLE_API_KEY"
 
-[[network.policy]]
+[[network.rule]]
+method = "*"
 host = "api.example.test"
+path = "*"
+action = "allow"
 credential = "example-token"
+
 """
 
 

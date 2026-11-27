@@ -10,11 +10,11 @@ WHY TWO GUESTS
 The claim has two halves that fail independently, and a single guest
 proves neither on its own:
 
-  plain  filtered, no `hosts`   nothing is allowlisted, so every dial to 80/443
+  plain  filtered, no rule      nothing is allowed, so every dial to 80/443
                                 is DNAT'd onto the listener and DROPPED there.
                                 This is the redirect's own claim, isolated from
                                 any question about what policy then says.
-  hosts  filtered, with `hosts` the allowed path. Its dial to an allowlisted
+  hosts  filtered, one rule     the allowed path. Its dial to an allowlisted
                                 name is forwarded (cleartext) or spliced (TLS)
                                 and comes back 200. Nothing else in this rig
                                 walks the inspector's upstream leg, so without
@@ -265,15 +265,6 @@ def toml_for(arm):
         "[vm.network]",
         'egress = "filtered"',
     ]
-    # Every [vm.network] scalar first: the [[vm.network.allow]] table below
-    # closes that section, and TOML will not let it be reopened.
-    #
-    # Only the second arm gets `hosts`, and it is not a naming accident: it is
-    # the single line the two arms differ by, so a difference in what they can
-    # reach has one available explanation.
-
-    if arm.hosts:
-        lines.append(f'hosts = ["{ALLOWED_HOST}"]')
     # The table form, not a bare string. A rig carrying a
     # retired spelling fails at enable with no VM ever booted, which looks
     # nothing like the thing under test.
@@ -283,6 +274,18 @@ def toml_for(arm):
         f'address = "{DNS_ALLOW}"',
         'reason  = "the rig\'s guests need a resolver to reach at all"',
     ]
+    # Only the second arm gets a rule, and it is not a naming accident: it is
+    # the single table the two arms differ by, so a difference in what they
+    # can reach has one available explanation.
+    if arm.hosts:
+        lines += [
+            "",
+            "[[vm.network.rule]]",
+            'method = "*"',
+            f'host = "{ALLOWED_HOST}"',
+            'path = "*"',
+            'action = "allow"',
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -775,8 +778,9 @@ def staleness():
     try:
         saved = Path(policy).read_bytes()
         doc_on_disk = json.loads(saved)
-        doc_on_disk["hosts"] = list(doc_on_disk.get("hosts") or []) + [
-            "rig-added.invalid"]
+        doc_on_disk["rules"] = list(doc_on_disk.get("rules") or []) + [
+            {"method": "*", "host": "rig-added.invalid", "path": "*",
+             "action": "allow"}]
         Path(policy).write_text(json.dumps(doc_on_disk, indent=2,
                                           sort_keys=True) + "\n")
         stale = diagnose(name)

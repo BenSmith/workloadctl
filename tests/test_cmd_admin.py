@@ -2422,7 +2422,6 @@ name = "{name}"
 
 [vm.network]
 egress = "{egress}"
-hosts = ["git.local"]
 {entry}
 [vm]
 cloud_image_url = "https://example.invalid/f.qcow2"
@@ -2431,6 +2430,12 @@ vcpus = 1
 memory = "1024M"
 system_disk_size = "10G"
 user = "workload"
+
+[[vm.network.rule]]
+method = "*"
+host = "git.local"
+path = "*"
+action = "allow"
 """)
         fake_pw = types.SimpleNamespace(
             pw_uid=10001, pw_gid=10001, pw_dir=str(self.tmp / "home"))
@@ -2527,7 +2532,8 @@ class ValidateSingleContainerInternalReachabilityTest(unittest.TestCase):
         (self.tmp / name).mkdir()
         net = '[[network.internal]]\nhost = "git.local"\nreason = "the forge"\n'
         if hosts_trigger:
-            net = 'hosts = ["example.com"]\n' + net
+            net += ('[[network.rule]]\nmethod = "*"\nhost = "git.local"\n'
+                    'path = "*"\naction = "splice"\nreason = "the forge"\n')
         (self.tmp / name / "workload.toml").write_text(f"""
 [workload]
 name = "{name}"

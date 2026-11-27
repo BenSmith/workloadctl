@@ -216,18 +216,19 @@ name = "{name}"
 image = "https://example.invalid/x.qcow2"
 
 [vm.network]
-hosts = ["api.example.com"]
 
 [[vm.network.credential]]
 name = "tok"
 placeholder = "sk-000000000000PLACEHOLDER"
 env = "API_TOKEN"
 
-[[vm.network.policy]]
+[[vm.network.rule]]
+method = "GET"
 host = "api.example.com"
-methods = ["GET"]
-paths = ["/v1/*"]
+path = "/v1/*"
+action = "allow"
 credential = "tok"
+
 """
 
     def setUp(self):
@@ -299,7 +300,6 @@ name = "{name}"
 image = "localhost/app:latest"
 
 [network]
-hosts = ["api.example.com"]
 ca_delivery = "env"
 
 [[network.credential]]
@@ -307,9 +307,13 @@ name = "tok"
 placeholder = "sk-000000000000PLACEHOLDER"
 env = "API_TOKEN"
 
-[[network.policy]]
+[[network.rule]]
+method = "*"
 host = "api.example.com"
+path = "*"
+action = "allow"
 credential = "tok"
+
 """
 
     def test_a_container_declaring_material_is_checked_too(self):
@@ -502,9 +506,10 @@ class ValidateSingleInlinedSecretsTest(unittest.TestCase):
             "clitest-placeholder",
             '[workload]\nname = "clitest-placeholder"\n\n'
             '[vm]\nmemory = "2G"\n\n'
-            '[[vm.network.policy]]\nhost = "api.github.com"\n'
-            'credential = "gh-token"\n'
-            'placeholder = "ghp_' + "0" * 36 + '"\n',
+            '[[vm.network.credential]]\nname = "gh-token"\nenv = "GH_TOKEN"\n'
+            'placeholder = "ghp_' + "0" * 36 + '"\n\n'
+            '[[vm.network.rule]]\nmethod = "*"\nhost = "api.github.com"\n'
+            'path = "*"\naction = "allow"\ncredential = "gh-token"\n',
         )
         self.assertEqual(len(checks), 1)
         self.assertTrue(checks[0]["passed"])

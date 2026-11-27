@@ -168,18 +168,23 @@ name = "{name}"
 
 [vm.network]
 egress = "filtered"
-hosts = ["example.com"]
 
 [vm]
 cloud_image_url = "https://example.com/img.qcow2"
 cloud_image_checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 memory = "2G"
 system_disk_size = "10G"
+
+[[vm.network.rule]]
+method = "*"
+host = "example.com"
+path = "*"
+action = "allow"
 """
 
 # The same VM with the resolver switched off: inspector yes, responder no.
 VM_NO_RESOLVER_TOML = VM_FILTERED_TOML.replace(
-    'hosts = ["example.com"]', 'hosts = ["example.com"]\nresolver = "none"')
+    'egress = "filtered"', 'egress = "filtered"\nresolver = "none"')
 
 # A VM that references *another* workload and rides the shared bridge — the
 # adversarial input for the boundary contract. The excluded set (generate/bridge/
@@ -192,7 +197,13 @@ name = "{name}"
 image = "example.com/test:latest"
 
 [network]
-hosts = ["example.com"]
+
+[[network.rule]]
+method = "*"
+host = "example.com"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
 
 VM_WITH_REFS_TOML = """\

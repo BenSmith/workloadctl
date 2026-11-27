@@ -299,7 +299,13 @@ class TestMetricsDiscovery(unittest.TestCase):
             image = "alpine:latest"
 
             [network]
-            hosts = ["example.com"]
+
+            [[network.rule]]
+            method = "*"
+            host = "example.com"
+            path = "*"
+            action = "splice"
+            reason = "fixture"
         """)
         write_config(self.config_dir, "plain", """\
             [workload]

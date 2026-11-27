@@ -360,8 +360,8 @@ class TestANameIsImportedFromTheModuleThatDefinesIt(unittest.TestCase):
                       [p.name for p in sources])
         defines = self._defines()
         self.assertGreater(len(defines), 30, sorted(defines))
-        self.assertIn("vm_policy_entries", defines["egress_policy"])
-        self.assertNotIn("vm_policy_entries", defines["config_parser"])
+        self.assertIn("render_rules", defines["egress_policy"])
+        self.assertNotIn("render_rules", defines["config_parser"])
 
     def test_a_module_level_try_counts_as_a_definition(self):
         """workload_lib really does bind its version that way, so a scan that

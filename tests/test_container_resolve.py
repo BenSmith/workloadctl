@@ -24,10 +24,11 @@ from validation import collect_config_warnings
 from egress_policy import container_uses_resolve
 from tests.test_generator import run_generator, write_config
 from workload_addr import resolve_address
+from tests import rule, splice
 
 UID = 10004
 
-FILTERED = {"network": {"hosts": ["api.example.test"]}}
+FILTERED = {"network": {"rule": [splice("api.example.test")]}}
 
 
 class TestWhichContainersResolve(unittest.TestCase):
@@ -36,7 +37,7 @@ class TestWhichContainersResolve(unittest.TestCase):
         self.assertTrue(container_uses_resolve(FILTERED))
 
     def test_pasta_with_options_of_its_own_still_resolves(self):
-        config = {"network": {"hosts": ["a"], "mode": "pasta:--mtu,1400"}}
+        config = {"network": {"rule": [splice("a")], "mode": "pasta:--mtu,1400"}}
         self.assertTrue(container_uses_resolve(config))
 
     def test_a_pod_resolves(self):
@@ -57,7 +58,7 @@ class TestWhichContainersResolve(unittest.TestCase):
     def test_a_network_pasta_is_not_on_does_not(self):
         for mode in ("slirp4netns", "none", "host"):
             with self.subTest(mode=mode):
-                config = {"network": {"hosts": ["a"], "mode": mode}}
+                config = {"network": {"rule": [splice("a")], "mode": mode}}
                 self.assertFalse(container_uses_resolve(config))
 
 
@@ -71,7 +72,7 @@ class TestThePastaOption(unittest.TestCase):
     def test_it_joins_the_operators_own_pasta_options(self):
         """pasta's options after the colon are comma-separated, so a second
         colon would be one malformed option rather than two."""
-        config = {"network": {"hosts": ["a"], "mode": "pasta:--mtu,1400"}}
+        config = {"network": {"rule": [splice("a")], "mode": "pasta:--mtu,1400"}}
         self.assertEqual(
             container_network_mode_arg(config, UID),
             f"pasta:--mtu,1400,--dns-host,{resolve_address(UID)}")
@@ -122,7 +123,13 @@ class TestASingleContainer(_Generated):
     image = "docker.io/library/nginx:latest"
 
     [network]
-    hosts = ["api.example.test"]
+
+    [[network.rule]]
+    method = "*"
+    host = "api.example.test"
+    path = "*"
+    action = "splice"
+    reason = "fixture"
     """
 
     def test_both_responder_units_are_generated(self):
@@ -174,7 +181,13 @@ class TestAPod(_Generated):
     image = "docker.io/library/postgres:latest"
 
     [network]
-    hosts = ["api.example.test"]
+
+    [[network.rule]]
+    method = "*"
+    host = "api.example.test"
+    path = "*"
+    action = "splice"
+    reason = "fixture"
     """
 
     def test_the_pod_is_created_on_the_responder(self):
@@ -206,7 +219,13 @@ class TestABridge(_Generated):
     image = "docker.io/library/nginx:latest"
 
     [network]
-    hosts = ["api.example.test"]
+
+    [[network.rule]]
+    method = "*"
+    host = "api.example.test"
+    path = "*"
+    action = "splice"
+    reason = "fixture"
     """
 
     def test_no_responder_and_no_option(self):
@@ -278,7 +297,7 @@ class TestTheResolverAllowWarning(unittest.TestCase):
     def _warnings(self, **net):
         return collect_config_warnings({
             "workload": {"name": "web"}, "container": {"image": "img"},
-            "network": {"hosts": ["a"], **net}})
+            "network": {"rule": [splice("a")], **net}})
 
     def test_an_allow_entry_on_53_is_warned(self):
         found = self._warnings(allow=[{"address": "192.0.2.53", "port": 53,
@@ -296,7 +315,7 @@ class TestTheResolverAllowWarning(unittest.TestCase):
         found = collect_config_warnings({
             "workload": {"name": "web", "mode": "bridge"},
             "containers": [{"name": "a", "container": {"image": "img"}}],
-            "network": {"hosts": ["a"], "allow": [
+            "network": {"rule": [splice("a")], "allow": [
                 {"address": "192.0.2.53", "port": 53, "reason": "lan"}]}})
         self.assertFalse(any(":53" in w for w in found), found)
 

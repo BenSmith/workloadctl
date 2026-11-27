@@ -36,10 +36,14 @@ from nft_constants import (
 )
 from vm_network_config import parse_vm_allow
 from workload_addr import allow_reserved_reason
+from tests import rule
 from workload_addr import (UID_MAX, UID_MIN, INSPECT_ADDR6_PREFIX,
                            INSPECT_NETWORK, inspect_address,
                            resolve_address)
 
+
+GITHUB_SPLICE = rule("github.com", action="splice",
+                     reason="the guest cannot take the CA")
 
 def allow_entry(address, reason="a test bypass, written down"):
     """One [[vm.network.allow]] table.
@@ -1271,13 +1275,13 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
 
     def test_a_container_is_filtered_by_its_trigger_not_an_egress_key(self):
         from container_network_config import container_uses_inspect
-        self.assertIsNone(self.sub.unfiltered({"network": {"hosts": ["a"]}},
-                                              {"hosts": ["a"]}))
+        net = {"rule": [rule("a")]}
+        self.assertIsNone(self.sub.unfiltered({"network": net}, net))
         self.assertIsNotNone(self.sub.unfiltered({"network": {}}, {}))
-        self.assertTrue(container_uses_inspect({"network": {"hosts": ["a"]}}))
+        self.assertTrue(container_uses_inspect({"network": net}))
 
     def test_a_trigger_arms_the_uid(self):
-        self._net(hosts=["example.com"])
+        self._net(rule=[rule("example.com")])
         self.mod.up(self.sub, "web")
         armed = " ".join(" ".join(c) for c in self._adds())
         self.assertIn(NFT_SET_FILTERED, armed)
@@ -1300,7 +1304,7 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
     def test_a_filtered_container_writes_the_responder_map(self):
         """A pasta container with a trigger has a responder, and the
         responder is handed --static whatever the config holds."""
-        self._net(hosts=["example.com"])
+        self._net(rule=[rule("example.com")])
         self.mod.up(self.sub, "web")
         self.assertEqual(self._resolve_static(), {})
 
@@ -1321,7 +1325,7 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
         """aardvark-dns answers a bridge-mode container, so it has no
         responder and a map would be a file nothing reads."""
         self._patch("load_workload_config", lambda name: {
-            "workload": {"mode": "bridge"}, "network": {"hosts": ["a"]}})
+            "workload": {"mode": "bridge"}, "network": {"rule": [rule("a")]}})
         self.mod.up(self.sub, "web")
         self.assertFalse(os.path.exists(self.policy_path))
 
@@ -2436,14 +2440,14 @@ class TestRung2Schema(unittest.TestCase):
         # quietly passing.
         with mock.patch.object(vm_egress_validate, "TLS_UNBUILT",
                                {"tunnel": "a later release, with the thing it needs"}):
-            errors = self._egress({"hosts": ["github.com"], "tls": "tunnel"})
+            errors = self._egress({"rule": [rule("github.com")], "tls": "tunnel"})
         self.assertTrue(errors)
         message = " ".join(errors)
         self.assertIn("a later release", message)
         self.assertNotIn("must be one of", message)
 
     def test_an_unknown_tls_value_still_lists_what_is_valid(self):
-        errors = self._egress({"hosts": ["github.com"], "tls": "terminate"})
+        errors = self._egress({"rule": [rule("github.com")], "tls": "terminate"})
         self.assertTrue(any("must be one of" in e for e in errors), errors)
 
     def test_inspect_is_the_default_and_splice_is_still_accepted(self):
@@ -2459,25 +2463,22 @@ class TestRung2Schema(unittest.TestCase):
         self.assertIn(TLS_DEFAULT, TLS_MODES)
         self.assertIn("splice", TLS_MODES)
         for mode in TLS_MODES:
-            # `splice` carries its reason here because it is now required to;
-            # what this test asserts is that the mode is still ACCEPTED, and
-            # the reason is the price of it rather than a second refusal.
-            net = {"hosts": ["github.com"], "tls": mode}
+            net = {"rule": [GITHUB_SPLICE], "tls": mode}
             if mode == "splice":
                 net["tls_reason"] = "the guest cannot be re-seeded"
             self.assertEqual(self._egress(net), [], mode)
-        self.assertEqual(self._egress({"hosts": ["github.com"]}), [])
+        self.assertEqual(self._egress({"rule": [rule("github.com")]}), [])
 
     def test_a_whole_workload_splice_must_say_why(self):
         """ADR 008 decision 2, on the widest hatch.
 
         Splicing is a named exemption carrying a written reason, never a
-        default and never implicit. `[[vm.network.splice]]` enforces that per
+        default and never implicit. A splice rule enforces that per
         host; `tls = "splice"` must too, or the WIDEST bypass in the schema --
         every host, not a named one -- would be the only one an operator could
         open without saying anything.
         """
-        errors = self._egress({"hosts": ["github.com"], "tls": "splice"})
+        errors = self._egress({"rule": [GITHUB_SPLICE], "tls": "splice"})
         self.assertTrue(any("tls_reason" in e for e in errors), errors)
 
     def test_the_refusal_names_the_narrower_hatch_too(self):
@@ -2486,13 +2487,14 @@ class TestRung2Schema(unittest.TestCase):
         An operator reaching for whole-workload splice is usually fixing ONE
         host that does not survive termination. A refusal that only demanded a
         sentence would collect a justification for splicing everything else as
-        well -- so it names [[vm.network.splice]] first and the reason second.
+        well -- so it names a splice rule first and the reason second.
         """
-        errors = [e for e in self._egress({"hosts": ["github.com"],
+        errors = [e for e in self._egress({"rule": [GITHUB_SPLICE],
                                            "tls": "splice"})
                   if "tls_reason" in e]
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("[[vm.network.splice]]", errors[0])
+        self.assertIn("[[vm.network.rule]]", errors[0])
+        self.assertIn("action = 'splice'", errors[0])
         self.assertIn("tls = 'inspect'", errors[0])
 
     def test_a_blank_reason_is_not_a_reason(self):
@@ -2500,7 +2502,7 @@ class TestRung2Schema(unittest.TestCase):
         The other four reason-carrying keys strip before judging; so does
         this one, or the requirement is one character wide."""
         for reason in ("", "   ", "\n", True, 7, ["because"]):
-            errors = self._egress({"hosts": ["github.com"], "tls": "splice",
+            errors = self._egress({"rule": [GITHUB_SPLICE], "tls": "splice",
                                    "tls_reason": reason})
             self.assertTrue(any("tls_reason" in e for e in errors),
                             (reason, errors))
@@ -2513,9 +2515,9 @@ class TestRung2Schema(unittest.TestCase):
         an exposure that is not there. It is also what a half-finished edit
         looks like -- the reason typed, the mode forgotten.
         """
-        for net in ({"hosts": ["github.com"], "tls": "inspect",
+        for net in ({"rule": [rule("github.com")], "tls": "inspect",
                      "tls_reason": "leftover"},
-                    {"hosts": ["github.com"], "tls_reason": "leftover"}):
+                    {"rule": [rule("github.com")], "tls_reason": "leftover"}):
             errors = self._egress(net)
             self.assertTrue(any("tls_reason" in e and "inspect" in e
                                 for e in errors), (net, errors))
@@ -2524,7 +2526,7 @@ class TestRung2Schema(unittest.TestCase):
         """`tls = "splic"` is a typo, and a second error demanding a written
         justification for a mode the operator did not ask for is noise on top
         of the one line they need."""
-        errors = self._egress({"hosts": ["github.com"], "tls": "splic"})
+        errors = self._egress({"rule": [rule("github.com")], "tls": "splic"})
         self.assertEqual([e for e in errors if "tls_reason" in e], [])
         self.assertTrue(any("must be one of" in e for e in errors), errors)
 
@@ -2553,7 +2555,7 @@ class TestRung2Schema(unittest.TestCase):
 
     # --- internal ---
 
-    def test_an_internal_host_on_no_list_is_refused(self):
+    def test_an_internal_host_no_rule_allows_is_refused(self):
         """The dead entry fails in the direction nobody notices in time.
 
         An ignored `internal` line produces `403 <host> resolves to an internal
@@ -2561,36 +2563,34 @@ class TestRung2Schema(unittest.TestCase):
         failure the key was added to remove, arrived at by writing the key.
         """
         errors = self._egress({
-            "hosts": ["github.com"],
+            "rule": [rule("github.com")],
             "internal": [{"host": "git.local", "reason": "the forge"}]})
-        self.assertTrue(any("on no list" in e for e in errors), errors)
+        self.assertTrue(any("is allowed by no rule" in e for e in errors),
+                        errors)
 
     def test_an_internal_host_the_allowlist_covers_is_accepted(self):
         self.assertEqual(self._egress({
-            "hosts": ["git.local"],
+            "rule": [rule("git.local")],
             "internal": [{"host": "git.local", "reason": "the forge"}]}), [])
 
     def test_a_wildcard_in_hosts_covers_an_internal_entry(self):
         self.assertEqual(self._egress({
-            "hosts": ["*.local"],
+            "rule": [rule("*.local")],
             "internal": [{"host": "git.local", "reason": "the forge"}]}), [])
 
     def test_internal_requires_a_reason(self):
-        errors = self._egress({"hosts": ["git.local"],
+        errors = self._egress({"rule": [rule("git.local")],
                                "internal": [{"host": "git.local"}]})
         self.assertTrue(any("reason" in e for e in errors), errors)
 
     def test_a_bare_string_internal_entry_is_refused_by_shape(self):
-        """The two reasoned tables share one reader, so one probe covers
-        `internal` and `splice`. Asserted on the message naming the shape,
-        because a bare string is also a host on no list, and that error
-        alone would let the shape rule vanish unnoticed."""
-        for key in ("internal", "splice"):
-            with self.subTest(key=key):
-                errors = self._egress({"hosts": ["git.local"],
-                                       key: ["git.local"]})
-                joined = " ".join(errors)
-                self.assertIn(f"[vm.network].{key} entries are tables", joined)
+        """Asserted on the message naming the shape, because a bare string is
+        also a host no rule allows, and that error alone would let the shape
+        rule vanish unnoticed."""
+        errors = self._egress({"rule": [rule("git.local")],
+                               "internal": ["git.local"]})
+        self.assertIn("[vm.network].internal entries are tables",
+                      " ".join(errors))
 
     def test_internal_is_refused_under_open(self):
         errors = self._egress({
@@ -2604,424 +2604,80 @@ class TestRung2Schema(unittest.TestCase):
 
         The internal-destination check lives on the inspector's UPSTREAM leg,
         which a spliced connection still has -- so a spliced host can resolve
-        into private space and still needs the exemption. If this test ever
-        fails because someone made `internal` behave like `policy` will, the
-        exemption was taken away from exactly the workloads that need it.
+        into private space and still needs the exemption.
         """
         self.assertEqual(self._egress({
-            "hosts": ["git.local"],
+            "rule": [rule("git.local", action="splice", reason="the forge")],
             "tls": "splice",
             "tls_reason": "the guest cannot be re-seeded",
             "internal": [{"host": "git.local", "reason": "the forge"}]}), [])
 
-    # --- policy ---
+    # --- rules ---
 
-    def test_a_single_entry_host_may_omit_both_keys(self):
-        """The shorthand survives untouched where it means what it appears to.
-        An inspected host with no path policy still enforces Host binding."""
-        self.assertEqual(self._egress({
-            "hosts": ["api.example.com"],
-            "policy": [{"host": "api.example.com"}]}), [])
-
-    def test_a_policy_host_need_not_appear_in_hosts(self):
-        """The composition rule, seen from the other side: a
-        `hosts` entry is not a `policy` entry, but a `policy` entry allowlists
-        on its own."""
-        self.assertEqual(self._egress({
-            "policy": [{"host": "api.example.com", "methods": ["GET"],
-                        "paths": ["/v1/*"]}]}), [])
-
-    def test_a_workload_whose_whole_allowlist_is_policy_can_reach_something(self):
-        """The 'could reach nothing at all' refusal must count policy entries,
-        or the one configuration this design most wants -- every host carrying
-        method and path rules -- is the one it rejects."""
+    def test_a_workload_whose_only_rule_is_narrow_can_reach_something(self):
+        """The 'could reach nothing at all' refusal must count a narrow
+        allow, or the one configuration this design most wants -- every host
+        carrying method and path rules -- is the one it rejects."""
         self.assertEqual(self._egress({
             "egress": "filtered",
-            "policy": [{"host": "api.example.com", "methods": ["POST"],
-                        "paths": ["/v1/messages"]}]}), [])
+            "rule": [rule("api.example.com", method="POST",
+                          path="/v1/messages")]}), [])
 
-    def test_policy_is_refused_under_tls_splice(self):
-        errors = self._egress({
-            "hosts": ["api.example.com"], "tls": "splice",
-            "policy": [{"host": "api.example.com", "methods": ["GET"],
-                        "paths": ["/v1/*"]}]})
-        self.assertTrue(any("never decrypted" in e for e in errors), errors)
-
-    def test_policy_is_refused_under_open_and_beside_a_bridge(self):
-        for net in ({"egress": "open",
-                     "policy": [{"host": "a.example", "methods": ["GET"],
-                                 "paths": ["/*"]}]},
-                    {"bridge": "br0",
-                     "policy": [{"host": "a.example", "methods": ["GET"],
-                                 "paths": ["/*"]}]}):
+    def test_rules_are_refused_under_open_and_beside_a_bridge(self):
+        for net in ({"egress": "open", "rule": [rule("a.example")]},
+                    {"bridge": "br0", "rule": [rule("a.example")]},
+                    {"egress": "open", "default": {"action": "allow"}}):
             errors = self._egress(net)
-            self.assertTrue(any("policy" in e for e in errors), (net, errors))
+            self.assertTrue(any("no effect" in e for e in errors),
+                            (net, errors))
 
-    def test_a_name_in_both_splice_and_policy_is_refused(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "splice": [{"host": "a.example", "reason": "pins a cert"}],
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any("could never run" in e for e in errors), errors)
+    # --- methods, and internal over a rule ---
 
-    # --- the widening trap ---
-
-    def test_overlapping_entries_must_state_both_keys(self):
-        """One entry omitting `paths` permits every path on that host, which
-        silently defeats every sibling that was carefully narrowed -- and the
-        diff that introduced it looks like it added a restriction."""
-        errors = self._egress({
-            "hosts": ["api.example.com"],
-            "policy": [{"host": "api.example.com", "methods": ["POST"],
-                        "paths": ["/v1/messages"]},
-                       {"host": "api.example.com", "methods": ["GET"]}]})
-        self.assertTrue(any("permits everything" in e for e in errors), errors)
-
-    def test_overlap_is_by_PATTERN_not_by_identical_host_strings(self):
-        """The half that is easy to implement wrongly. `*.example.com` and
-        `api.example.com` are two entries matching one name, so both must state
-        both keys -- and a check comparing literal `host` values passes exactly
-        the file this rule exists to catch."""
-        errors = self._egress({
-            "hosts": ["*.example.com"],
-            "policy": [{"host": "api.example.com", "methods": ["POST"],
-                        "paths": ["/v1/messages"]},
-                       {"host": "*.example.com", "methods": ["GET"]}]})
-        self.assertTrue(any("shares a host" in e for e in errors), errors)
-
-    def test_non_overlapping_entries_keep_the_shorthand(self):
+    def test_a_lowercase_method_is_accepted(self):
         self.assertEqual(self._egress({
-            "hosts": ["a.example", "b.example"],
-            "policy": [{"host": "a.example", "methods": ["GET"]},
-                       {"host": "b.example", "paths": ["/x/*"]}]}), [])
-
-    def test_a_duplicate_entry_is_refused(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["/*"]},
-                       {"host": "a.example", "methods": ["GET"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any("appears twice" in e for e in errors), errors)
-
-    # --- the apex trap ---
-
-    def test_a_wildcard_policy_entry_over_an_allowlisted_apex_is_refused(self):
-        """A security hole, not an outage. The apex stays allowlisted and
-        inspected with NO method or path rules applied, so the operator
-        believes a restriction is in force and it is not -- and neither
-        existing rule fires, because the wildcard does match allowlisted
-        names."""
-        errors = self._egress({
-            "hosts": ["example.com", "*.example.com"],
-            "policy": [{"host": "*.example.com", "methods": ["GET"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any("does not cover the apex" in e for e in errors),
-                        errors)
-
-    def test_an_entry_for_the_apex_as_well_satisfies_it(self):
-        self.assertEqual(self._egress({
-            "hosts": ["example.com", "*.example.com"],
-            "policy": [{"host": "*.example.com", "methods": ["GET"],
-                        "paths": ["/*"]},
-                       {"host": "example.com", "methods": ["GET"],
-                        "paths": ["/*"]}]}), [])
-
-    def test_the_apex_rule_does_not_fire_on_an_unallowlisted_apex(self):
-        """`*.example.com` alone in .hosts leaves the apex unreachable, which
-        is the documented fnmatch behaviour and not this rule's business."""
-        self.assertEqual(self._egress({
-            "hosts": ["*.example.com"],
-            "policy": [{"host": "*.example.com", "methods": ["GET"],
-                        "paths": ["/*"]}]}), [])
-
-    def test_the_apex_trap_bites_with_the_wildcard_only_in_policy(self):
-        """THE SPELLING AN OPERATOR ACTUALLY WRITES, and the one that was
-        silent. A policy entry allowlists its own host, so putting the
-        wildcard in .hosts as well is redundant -- the natural file is an apex
-        in .hosts beside a lone wildcard entry, and the apex is then reachable
-        with no method or path rules at all.
-
-        The rule that missed this looked for the wildcard IN .hosts, which
-        made it fire only on the redundant form. `policy` is also the one key
-        where nothing else catches it: `splice` entries that match
-        no allowlisted name are refused as dead, and a `policy` entry matching
-        none is the ordinary way to write one."""
-        errors = self._egress({
-            "hosts": ["example.com"],
-            "policy": [{"host": "*.example.com", "methods": ["GET"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any(".policy" in e and "does not cover the apex" in e
-                            for e in errors), errors)
-
-    def test_an_apex_governed_only_by_its_own_entry_is_fine(self):
-        """No .hosts at all: both names are allowlisted by their own entries
-        and both are constrained, which is the documented configuration."""
-        self.assertEqual(self._egress({
-            "policy": [{"host": "*.example.com", "methods": ["GET"],
-                        "paths": ["/*"]},
-                       {"host": "example.com", "methods": ["GET"],
-                        "paths": ["/y"]}]}), [])
-
-    def test_a_dead_splice_entry_is_reported_once_not_twice(self):
-        """`*.example.com` spliced with only the apex allowlisted is DEAD --
-        it matches no allowlisted name -- and that is the error to give. The
-        apex message would be a second sentence saying a different thing about
-        the same line, so it is suppressed: unlike `policy`, a `splice` entry
-        does not allowlist its own host, so there is no configuration here for
-        the apex rule to be describing."""
-        errors = self._egress({
-            "hosts": ["example.com"],
-            "splice": [{"host": "*.example.com", "reason": "pins a cert"}]})
-        self.assertEqual(len(errors), 1, errors)
-        self.assertIn("matches no allowlisted name", errors[0])
-
-    def test_a_wildcard_splice_entry_over_an_allowlisted_apex_is_refused(self):
-        """The same trap, the other consequence: the apex is INSPECTED, so a
-        host spliced precisely because its client cannot take our CA breaks at
-        the apex only, as a TLS error rather than a policy message."""
-        errors = self._egress({
-            "hosts": ["example.com", "*.example.com"],
-            "splice": [{"host": "*.example.com", "reason": "pins a cert"}]})
-        self.assertTrue(any("does not cover the apex" in e for e in errors),
-                        errors)
-
-    # --- methods and paths ---
-
-    def test_a_lowercase_method_is_accepted_and_normalised(self):
-        from egress_policy import vm_policy_entries
-        self.assertEqual(self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["get"],
-                        "paths": ["/*"]}]}), [])
-        entry, = vm_policy_entries({
-            "policy": [{"host": "a.example", "methods": ["get"]}]})
-        self.assertEqual(entry.methods, ("GET",))
-
-    def test_a_padded_method_is_refused_rather_than_stripped(self):
-        """Stripping is the same kindness applied to a different thing: a
-        method token cannot carry whitespace, so one that does is a typo -- and
-        the strip that hid it would leave the NEXT typo silently denying."""
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["GET "],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any("whitespace" in e for e in errors), errors)
-
-    def test_a_word_that_is_not_a_method_is_refused(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["FETCH"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any("not a registered HTTP method" in e
-                            for e in errors), errors)
+            "rule": [rule("a.example", method="get")]}), [])
 
     def test_CONNECT_and_PRI_are_refused_by_name(self):
         """Both are registered, and neither can arrive. The inspector is
         transparent, so a guest has no CONNECT to send it; PRI is the HTTP/2
         preface's method, and the inspector relays no HTTP/2."""
         for method in ("CONNECT", "PRI"):
-            errors = self._egress({
-                "hosts": ["a.example"],
-                "policy": [{"host": "a.example", "methods": [method],
-                            "paths": ["/*"]}]})
+            errors = self._egress({"rule": [rule("a.example", method=method)]})
             self.assertTrue(any("never sees" in e for e in errors),
                             (method, errors))
 
-    def test_an_empty_methods_list_is_refused(self):
-        """`[]` permits nothing, which is not what anyone writing it meant --
-        the shorthand for 'any' is omitting the key."""
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": [], "paths": ["/*"]}]})
-        self.assertTrue(any("permits no method" in e for e in errors), errors)
-
-    def test_a_path_that_does_not_start_with_a_slash_is_refused(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["v1/*"]}]})
-        self.assertTrue(any("does not start with" in e for e in errors), errors)
-
-    def test_a_path_carrying_a_query_is_refused(self):
-        """`paths` matches the path ALONE, deliberately, so that
-        paths = ['/v1/messages'] still permits '/v1/messages?stream=true'. A
-        pattern naming a query can therefore never match."""
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["/v1/messages?stream=true"]}]})
-        self.assertTrue(any("query" in e for e in errors), errors)
-
-    def test_a_path_written_as_a_url_is_refused(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["https://a.example/v1"]}]})
-        self.assertTrue(any("looks like a URL" in e for e in errors), errors)
-
-    def test_policy_refuses_a_key_it_does_not_know(self):
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "reason": "why not"}]})
-        self.assertTrue(any("unknown key" in e for e in errors), errors)
-
-    def test_placeholder_on_an_entry_is_sent_to_the_credential_block(self):
-        """`placeholder` belongs on the credential block, not the entry.
-
-        Named rather than reported as an unknown key, for the reason
-        TLS_UNBUILT gives: an operator who wrote it followed a document that
-        told them to, so the message says where it went. Asserted on the
-        REMEDY -- naming the block -- and not on the fact of an error, because
-        a bare "unknown key" passes an "it errors" test while leaving the
-        operator to guess.
-        """
-        errors = self._egress({
-            "hosts": ["a.example"],
-            "policy": [{"host": "a.example", "placeholder": "x"}]})
-        joined = " ".join(errors)
-        self.assertIn("[[vm.network.credential]]", joined, errors)
-        self.assertNotIn("unknown key", joined, errors)
-
-    def test_resolver_none_beside_policy_is_refused(self):
-        errors = self._egress({
-            "resolver": "none",
-            "policy": [{"host": "a.example", "methods": ["GET"],
-                        "paths": ["/*"]}]})
-        self.assertTrue(any(".policy" in e and "resolver" in e
+    def test_resolver_none_beside_a_rule_is_refused(self):
+        errors = self._egress({"resolver": "none",
+                               "rule": [rule("a.example")]})
+        self.assertTrue(any(".rule" in e and "resolver" in e
                             for e in errors), errors)
 
-    def test_an_internal_host_named_only_by_policy_is_on_a_list(self):
-        """A name in `policy` need not also appear in `hosts`. A rule that
-        consulted only `hosts` would refuse a working config on the one key
-        whose whole job is to unblock a host."""
+    def test_a_wildcard_internal_entry_over_an_allowed_name_is_accepted(self):
+        """`*.nas.example` covers an allowed `a.nas.example`, so the entry is
+        live -- and a check that read the entry's `host` as a NAME against the
+        rules would call it dead and refuse a working config."""
         self.assertEqual(self._egress({
-            "policy": [{"host": "git.local", "methods": ["GET"],
-                        "paths": ["/*"]}],
-            "internal": [{"host": "git.local", "reason": "the forge"}]}), [])
-
-    def test_a_wildcard_internal_entry_over_an_exact_allowlist_is_accepted(self):
-        """The overlap test runs BOTH ways round here too, and testing only the
-        easy one is the trap. `*.nas.example` covers an
-        allowlisted `a.nas.example`, so the entry is live -- and a check that
-        read the entry's `host` as a NAME against the allowlist patterns calls
-        it dead and refuses a working config. Same shape, same words, as
-        test_a_wildcard_splice_entry_over_an_exact_allowlist_is_accepted."""
-        self.assertEqual(self._egress({
-            "hosts": ["a.nas.example"],
-            "internal": [{"host": "*.nas.example", "reason": "lab range"}]}),
-            [])
-
-    def test_a_wildcard_internal_entry_over_a_policy_named_host_is_accepted(self):
-        """And across the two lists, which is where this branch reopened the
-        rule: `policy` allowlists its own host, so a wildcard `internal` entry
-        justified by a policy-named name is live for exactly the reason it
-        would be if the name were in `hosts`."""
-        self.assertEqual(self._egress({
-            "hosts": [],
-            "policy": [{"host": "a.nas.example", "methods": ["GET"],
-                        "paths": ["/*"]}],
+            "rule": [rule("a.nas.example")],
             "internal": [{"host": "*.nas.example", "reason": "lab range"}]}),
             [])
 
     def test_an_internal_entry_matching_nothing_at_all_is_still_refused(self):
-        """The accepting direction must not swallow the rule. A dead entry
-        here fails where nobody looks until the host is needed -- the guest
-        gets `403 <host> resolves to an internal address` on the one
-        destination the entry existed to permit."""
+        """The accepting direction must not swallow the rule."""
         errors = self._egress({
-            "hosts": ["other.example"],
+            "rule": [rule("other.example")],
             "internal": [{"host": "nas.example", "reason": "lab range"}]})
-        self.assertTrue(any("is on no list" in e for e in errors), errors)
+        self.assertTrue(any("is allowed by no rule" in e for e in errors),
+                        errors)
 
-    # --- splice (per host; the splice hatch) ---
-
-    def test_a_splice_host_the_allowlist_covers_is_accepted(self):
+    def test_splice_rules_are_ACCEPTED_under_tls_splice(self):
+        """Under `tls = "splice"` every host is spliced already, so a splice
+        rule asks for something that is true -- the config's intent is
+        satisfied, not contradicted."""
         self.assertEqual(self._egress({
-            "hosts": ["sum.golang.org"],
-            "splice": [{"host": "sum.golang.org",
-                        "reason": "verifies a signed log, not the chain"}]}),
-            [])
-
-    def test_a_splice_entry_matching_no_allowlisted_name_is_refused(self):
-        """A dead `splice` entry fails opposite to a dead `internal` one.
-
-        The host is inspected -- which is what its client cannot survive, and
-        why somebody wrote the exemption. The failure arrives as a TLS error
-        rather than as a policy message, which is the case whose whole point
-        was to be diagnosable.
-        """
-        errors = self._egress({
-            "hosts": ["github.com"],
-            "splice": [{"host": "sum.golang.org", "reason": "a signed log"}]})
-        self.assertTrue(any("matches no allowlisted name" in e
-                            for e in errors), errors)
-
-    def test_a_wildcard_in_hosts_covers_a_splice_entry(self):
-        self.assertEqual(self._egress({
-            "hosts": ["*.golang.org"],
-            "splice": [{"host": "sum.golang.org", "reason": "a signed log"}]}),
-            [])
-
-    def test_a_wildcard_splice_entry_over_an_exact_allowlist_is_accepted(self):
-        """The overlap test runs BOTH ways round, and only one of them is the
-        obvious one. `*.golang.org` covers an allowlisted `sum.golang.org`, so
-        the entry is live -- a check that only asked whether the allowlist
-        pattern matches the entry's host would call this dead and refuse a
-        working config."""
-        self.assertEqual(self._egress({
-            "hosts": ["sum.golang.org"],
-            "splice": [{"host": "*.golang.org", "reason": "a signed log"}]}),
-            [])
-
-    def test_splice_requires_a_reason(self):
-        errors = self._egress({"hosts": ["sum.golang.org"],
-                               "splice": [{"host": "sum.golang.org"}]})
-        self.assertTrue(any("reason" in e for e in errors), errors)
-
-    def test_splice_refuses_a_key_it_does_not_know(self):
-        errors = self._egress({
-            "hosts": ["sum.golang.org"],
-            "splice": [{"host": "sum.golang.org", "reason": "r",
-                        "address": "x"}]})
-        self.assertTrue(any("unknown key" in e for e in errors), errors)
-
-    def test_splice_is_refused_under_open_and_beside_a_bridge(self):
-        """Nothing is redirected under either, so there is no intercepted
-        connection for a per-host exemption to describe."""
-        for net in ({"egress": "open",
-                     "splice": [{"host": "x.example.com", "reason": "r"}]},
-                    {"bridge": "br0",
-                     "splice": [{"host": "x.example.com", "reason": "r"}]}):
-            errors = self._egress(net)
-            self.assertTrue(any("no effect" in e and "splice" in e
-                                for e in errors), (net, errors))
-
-    def test_splice_entries_are_ACCEPTED_under_tls_splice(self):
-        """Silence here is a decision, not an oversight.
-
-        Under `tls = "splice"` every host is spliced already, so these entries
-        ask for something that is true -- the config's intent is satisfied, not
-        contradicted, which is the test every other "key with no effect"
-        refusal in this function applies. And the mode is the workload-wide
-        splice hatch, reached mid-incident by an operator whose toolchain is broken:
-        new output there costs something and buys nothing.
-        """
-        self.assertEqual(self._egress({
-            "hosts": ["sum.golang.org"],
             "tls": "splice",
             "tls_reason": "the guest cannot be re-seeded",
-            "splice": [{"host": "sum.golang.org", "reason": "a signed log"}]}),
-            [])
-
-    def test_resolver_none_beside_splice_is_refused(self):
-        errors = self._egress({
-            "resolver": "none",
-            "hosts": ["sum.golang.org"],
-            "splice": [{"host": "sum.golang.org", "reason": "a signed log"}]})
-        self.assertTrue(any(".splice" in e and "resolver" in e
-                            for e in errors), errors)
+            "rule": [rule("sum.golang.org", action="splice",
+                          reason="a signed log")]}), [])
 
     # --- http2 (retired: the inspector relays no HTTP/2) ---
 
@@ -3030,12 +2686,12 @@ class TestRung2Schema(unittest.TestCase):
         operator's decision: the entry was terminated and checked, and a
         splice is never decrypted."""
         errors = self._egress({
-            "hosts": ["grpc.example.com"],
+            "rule": [rule("grpc.example.com")],
             "http2": [{"host": "grpc.example.com",
                        "reason": "gRPC; requires h2"}]})
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("[[vm.network.http2]]", errors[0])
-        self.assertIn("[[vm.network.splice]]", errors[0])
+        self.assertIn("action = 'splice'", errors[0])
 
     def test_http2_is_refused_once_under_open_and_beside_a_bridge(self):
         """The retirement is the one thing to say about the key: a second
@@ -3075,24 +2731,20 @@ class TestRung2Schema(unittest.TestCase):
         self.assertTrue(any("unknown key" in e for e in errors), errors)
 
     def test_a_network_scalar_below_the_allow_table_names_its_cause(self):
-        """The misordering the schema reference's own reading order invites.
-
-        The annotated section documents [[vm.network.allow]] above `hosts`, so
-        an operator working down the file writes `hosts` after the allow table
-        -- where TOML reads it as part of the allow ENTRY. The key is not
-        missing and not misspelled; it belongs to the wrong table, and the file
-        looks entirely reasonable. "unknown key" alone sends the reader
-        hunting for a typo that is not there.
+        """A [vm.network] key written after [[vm.network.allow]] is read by
+        TOML as part of the allow ENTRY. The key is not missing and not
+        misspelled; it belongs to the wrong table, and the file looks
+        entirely reasonable. "unknown key" alone sends the reader hunting for
+        a typo that is not there.
         """
         errors = self._egress({"allow": [{"address": "192.0.2.10:22",
                                           "reason": "r",
-                                          "hosts": ["example.com"]}]})
+                                          "default": {"action": "allow"}}]})
         message = " ".join(errors)
         self.assertIn("unknown key", message)
         self.assertIn("[vm.network]", message)
         # The remedy has to be "move it up": re-declaring the table lower down
-        # is a TOML error, so a reader who guesses that way gets a second
-        # failure with a message that names no workloadctl concept at all.
+        # is a TOML error.
         self.assertIn("ABOVE", message)
 
     def test_a_genuine_typo_gets_no_misordering_hint(self):
@@ -3115,12 +2767,12 @@ class TestRung2Schema(unittest.TestCase):
         for port in (80, 443):
             with self.subTest(port=port):
                 errors = self._egress({
-                    "hosts": ["github.com"],
+                    "rule": [rule("github.com")],
                     "allow": [allow_entry(f"192.0.2.10:{port}")]})
                 self.assertTrue(any("redirected" in e for e in errors), errors)
 
     def test_the_80_443_refusal_reaches_the_name_form_too(self):
-        errors = self._egress({"hosts": ["github.com"],
+        errors = self._egress({"rule": [rule("github.com")],
                                "allow": [allow_entry("git.local:443")]})
         self.assertTrue(any("redirected" in e for e in errors), errors)
 
@@ -3141,24 +2793,24 @@ class TestRung2Schema(unittest.TestCase):
         self.assertEqual(self._egress({
             "allow": [allow_entry("git.local:2222")]}), [])
 
-    def test_a_name_that_also_appears_in_hosts_is_legal(self):
+    def test_a_name_a_rule_allows_is_legal_in_allow_too(self):
         """The natural thing to guess wrong.
 
-        Forbidding it would forbid the combination the shipped forge needs:
-        HTTPS to the forge through the inspector, git-over-SSH to the same name
-        on 2222 through the filter chain. It costs nothing, because the
-        redirect is keyed on uid and port alone.
+        Forbidding it would forbid the combination a forge needs: HTTPS to
+        the forge through the inspector, git-over-SSH to the same name on
+        2222 through the filter chain. It costs nothing, because the redirect
+        is keyed on uid and port alone.
         """
         self.assertEqual(self._egress({
-            "hosts": ["git.local"],
+            "rule": [rule("git.local")],
             "internal": [{"host": "git.local", "reason": "the forge"}],
             "allow": [allow_entry("git.local:2222")]}), [])
 
     # --- resolver = "none" ---
 
-    def test_resolver_none_beside_a_host_list_is_an_error(self):
-        for net in ({"hosts": ["github.com"]},
-                    {"hosts": ["git.local"],
+    def test_resolver_none_beside_a_named_destination_is_an_error(self):
+        for net in ({"rule": [rule("github.com")]},
+                    {"rule": [rule("git.local")],
                      "internal": [{"host": "git.local", "reason": "r"}]},
                     {"allow": [allow_entry("git.local:2222")]}):
             with self.subTest(net=sorted(net)):
@@ -3190,7 +2842,7 @@ class TestRung2Warnings(unittest.TestCase):
         return vm_network_warnings(net)
 
     def test_a_registration_domain_wildcard_warns_wherever_it_appears(self):
-        for net in ({"hosts": ["*.github.io"]},
+        for net in ({"rule": [rule("*.github.io")]},
                     {"internal": [{"host": "*.pages.dev", "reason": "r"}]}):
             with self.subTest(net=sorted(net)):
                 self.assertTrue(any("register a label" in w
@@ -3203,11 +2855,11 @@ class TestRung2Warnings(unittest.TestCase):
         than a line of output -- the operator cannot edit the RPM.
         """
         from vm_egress_validate import validate_egress
-        self.assertEqual(validate_egress({"hosts": ["*.github.io"]}), [])
+        self.assertEqual(validate_egress({"rule": [rule("*.github.io")]}), [])
 
     def test_a_named_host_under_such_a_parent_does_not_warn(self):
         # `pages.github.io` names one site; only a wildcard lets the guest pick.
-        self.assertEqual(self._warn({"hosts": ["pages.github.io"]}), [])
+        self.assertEqual(self._warn({"rule": [rule("pages.github.io")]}), [])
 
     def test_resolver_none_warns_on_the_configuration_that_is_valid(self):
         warnings = self._warn({"resolver": "none",
@@ -3222,7 +2874,7 @@ class TestRung2Warnings(unittest.TestCase):
     def test_a_bridged_vm_gets_none_of_them(self):
         # Nothing of ours is in that guest's path; none of these apply.
         self.assertEqual(self._warn({"bridge": "br0",
-                                     "hosts": ["*.github.io"]}), [])
+                                     "rule": [rule("*.github.io")]}), [])
 
     def test_validate_surfaces_them_for_a_vm(self):
         """The channel, not just the function.
@@ -3234,7 +2886,7 @@ class TestRung2Warnings(unittest.TestCase):
         from validation import collect_config_warnings
         warnings = collect_config_warnings({
             "workload": {"name": "vm1"},
-            "vm": {"image": "x", "network": {"hosts": ["*.github.io"]}}})
+            "vm": {"image": "x", "network": {"rule": [rule("*.github.io")]}}})
         self.assertTrue(any("register a label" in w for w in warnings),
                         warnings)
 
@@ -3699,12 +3351,11 @@ class TestRung6CredentialSchema(unittest.TestCase):
         return validate_egress(net)
 
     def _net(self, **over):
-        net = {"hosts": ["api.example"],
-               "credential": [{"name": "tok",
+        net = {"credential": [{"name": "tok",
                                "placeholder": "PLACEHOLDER000000",
                                "env": "API_TOKEN"}],
-               "policy": [{"host": "api.example", "methods": ["GET"],
-                           "paths": ["/v1/*"], "credential": "tok"}]}
+               "rule": [rule("api.example", "tok", method="GET",
+                             path="/v1/*")]}
         net.update(over)
         return net
 
@@ -3745,7 +3396,7 @@ class TestRung6CredentialSchema(unittest.TestCase):
                 errors = self._egress(self._net(
                     credential=[{"name": name, "placeholder": "P",
                                  "env": "API_TOKEN"}],
-                    policy=[{"host": "api.example", "credential": name}]))
+                    rule=[rule("api.example", name)]))
                 self.assertTrue(any("credstore name" in e for e in errors),
                                 (name, errors))
 
@@ -3762,8 +3413,8 @@ class TestRung6CredentialSchema(unittest.TestCase):
             {"name": "tok", "placeholder": "Q", "env": "B"}]))
         self.assertTrue(any("declared twice" in e for e in errors), errors)
 
-    def test_a_block_no_entry_selects_is_refused(self):
-        """The reverse of "selects a block that does not exist".
+    def test_a_block_no_rule_names_is_refused(self):
+        """The reverse of "names a block that does not exist".
 
         Material sealed, loaded into a broker instance and attached to nothing
         reads -- in the file and in `diagnose` -- as a credential in use.
@@ -3771,125 +3422,56 @@ class TestRung6CredentialSchema(unittest.TestCase):
         errors = self._egress(self._net(credential=[
             {"name": "tok", "placeholder": "P", "env": "API_TOKEN"},
             {"name": "spare", "placeholder": "Q", "env": "SPARE_TOKEN"}]))
-        self.assertTrue(any("'spare'" in e and "no [[vm.network.policy]]" in e
+        self.assertTrue(any("'spare'" in e and "no [[vm.network.rule]]" in e
                             for e in errors), errors)
 
-    def test_a_block_with_no_policy_at_all_is_refused(self):
-        """The rule fires with zero entries, not just with the wrong ones.
-
-        _validate_policy returns early when there are no entries, so a check
-        written after that return would be silent on exactly the config an
-        operator produces by declaring the credential first.
-        """
-        errors = self._egress({"hosts": ["api.example"],
-                               "credential": [{"name": "tok",
+    def test_a_block_with_no_rule_at_all_is_refused(self):
+        """The rule fires with zero rules, not just with the wrong ones: the
+        config an operator produces by declaring the credential first."""
+        errors = self._egress({"credential": [{"name": "tok",
                                                "placeholder": "P",
                                                "env": "API_TOKEN"}]})
-        self.assertTrue(any("no [[vm.network.policy]]" in e for e in errors),
+        self.assertTrue(any("no [[vm.network.rule]]" in e for e in errors),
                         errors)
 
     # --- the selector ---
 
-    def test_an_entry_selecting_an_undeclared_credential_is_refused(self):
-        errors = self._egress(self._net(policy=[
-            {"host": "api.example", "credential": "nope"}]))
+    def test_a_rule_naming_an_undeclared_credential_is_refused(self):
+        errors = self._egress(self._net(rule=[rule("api.example", "nope")]))
         joined = " ".join(errors)
         self.assertIn("'nope'", joined)
         self.assertIn("[[vm.network.credential]]", joined)
 
     def test_a_non_string_credential_is_refused(self):
-        """Asserted on the selector's own message: with the rule gone, the
-        declared block is merely unselected, and that error alone would keep
-        an "it errors" assertion green."""
         for value in (True, 3, ["tok"], "", "   "):
             with self.subTest(value=value):
-                joined = " ".join(self._egress(self._net(policy=[
-                    {"host": "api.example", "credential": value}])))
-                self.assertIn("`credential` must be the name", joined)
+                joined = " ".join(self._egress(self._net(
+                    rule=[rule("api.example", value)])))
+                self.assertIn("is not a credential's id", joined)
 
-    def test_credential_is_a_known_key_and_placeholder_is_not(self):
-        """Asserted in both directions.
-
-        `credential` is not refused as unbuilt, and `placeholder` is not
-        reported as an unknown key -- it belongs on the credential block, and
-        the message says where.
-        """
+    def test_placeholder_on_a_rule_is_refused(self):
+        """`placeholder` belongs on the credential block, not the rule."""
         self.assertEqual(self._egress(self._net()), [])
-        moved = " ".join(self._egress(self._net(policy=[
-            {"host": "api.example", "credential": "tok",
-             "placeholder": "P"}])))
-        self.assertIn("[[vm.network.credential]]", moved)
-        self.assertNotIn("unknown key", moved)
+        errors = " ".join(self._egress(self._net(
+            rule=[rule("api.example", "tok", placeholder="P")])))
+        self.assertIn("'placeholder'", errors)
 
     # --- the four ways a credential is silently not attached ---
 
-    def test_whole_workload_splice_beside_a_credential_names_the_remedy(self):
-        """Redundant with the "entries are inert" message, deliberately.
-
-        That message names a lost RESTRICTION. This one names a lost REQUEST --
-        the guest reaches the provider holding its placeholder. An operator who
-        read only the first would fix the wrong half, so both are emitted and
-        this asserts the second is present and actionable.
-        """
+    def test_whole_workload_splice_beside_a_credential_is_refused(self):
+        """Nothing is decrypted under it, so no key could be attached: the
+        guest would reach the provider holding its placeholder."""
         errors = self._egress(self._net(tls="splice",
                                         tls_reason="the guest is sealed"))
-        credential_errors = [e for e in errors if "`credential`" in e]
-        self.assertTrue(credential_errors, errors)
-        joined = " ".join(credential_errors)
-        self.assertIn("tls = 'inspect'", joined)
-        self.assertIn("placeholder", joined)
+        self.assertTrue(any("[[vm.network.rule]] GET api.example /v1/*" in e
+                            for e in errors), errors)
 
-    def test_a_spliced_credential_host_names_the_remedy(self):
-        errors = self._egress(self._net(splice=[
-            {"host": "api.example", "reason": "its client rejects our CA"}]))
-        credential_errors = [e for e in errors if "credential 'tok'" in e]
-        self.assertTrue(credential_errors, errors)
-        self.assertIn("Drop the splice entry", " ".join(credential_errors))
-
-    def test_overlapping_entries_may_not_name_different_credentials(self):
-        errors = self._egress(self._net(
-            credential=[{"name": "tok", "placeholder": "P", "env": "A"},
-                        {"name": "other", "placeholder": "Q", "env": "B"}],
-            hosts=["api.example", "*.example"],
-            policy=[{"host": "api.example", "methods": ["GET"],
-                     "paths": ["/*"], "credential": "tok"},
-                    {"host": "*.example", "methods": ["GET"],
-                     "paths": ["/*"], "credential": "other"}]))
-        self.assertTrue(any("match the same host" in e for e in errors), errors)
-
-    def test_the_disagreement_is_reported_once_not_twice(self):
-        """One finding, read from either end of the pair."""
-        errors = self._egress(self._net(
-            credential=[{"name": "tok", "placeholder": "P", "env": "A"},
-                        {"name": "other", "placeholder": "Q", "env": "B"}],
-            hosts=["api.example", "*.example"],
-            policy=[{"host": "api.example", "methods": ["GET"],
-                     "paths": ["/*"], "credential": "tok"},
-                    {"host": "*.example", "methods": ["GET"],
-                     "paths": ["/*"], "credential": "other"}]))
-        self.assertEqual(
-            len([e for e in errors if "match the same host" in e]), 1, errors)
-
-    def test_an_overlapping_unbrokered_entry_names_both_remedies(self):
-        """And says the obvious third one is not a fix.
-
-        Adding the credential to the wider entry brokers everything it admits,
-        which is the opposite of what the narrow entry was written to do -- and
-        it is the first thing a reader reaches for, so the message has to
-        refuse it by name.
-        """
-        errors = self._egress(self._net(
-            hosts=["api.example", "*.example"],
-            policy=[{"host": "api.example", "methods": ["GET"],
-                     "paths": ["/*"], "credential": "tok"},
-                    {"host": "*.example", "methods": ["GET"],
-                     "paths": ["/*"]}]))
-        found = [e for e in errors if "leaves unbrokered" in e]
-        self.assertTrue(found, errors)
-        joined = " ".join(found)
-        self.assertIn("Demote", joined)
-        self.assertIn("narrow its `host`", joined)
-        self.assertIn("NOT a fix", joined)
+    def test_a_splice_carrying_a_credential_is_refused(self):
+        errors = self._egress(self._net(rule=[
+            rule("api.example", "tok", action="splice",
+                 reason="its client rejects our CA")]))
+        self.assertTrue(any("a credential keys what an allow sends" in e
+                            for e in errors), errors)
 
     def test_a_bridged_vm_may_not_declare_a_credential(self):
         """Nothing of ours is in that guest's data path.
@@ -3907,10 +3489,9 @@ class TestRung6CredentialSchema(unittest.TestCase):
 
     # --- reading the schema ---
 
-    def test_entries_are_read_shape_tolerantly(self):
-        """Both readers run at VM start, where raising turns a typo into a
-        workload that does not boot -- long after the error was reportable."""
-        from egress_policy import vm_policy_entries
+    def test_credentials_are_read_shape_tolerantly(self):
+        """Read at VM start, where raising turns a typo into a workload that
+        does not boot -- long after the error was reportable."""
         from broker_config import vm_credential_entries
         self.assertEqual(vm_credential_entries({"credential": "not a list"}), [])
         self.assertEqual(vm_credential_entries({}), [])
@@ -3921,65 +3502,53 @@ class TestRung6CredentialSchema(unittest.TestCase):
                 "a bare string",
                 {"name": "  ", "placeholder": "P", "env": "A"}]})],
             ["tok"])
-        self.assertEqual(
-            [e.credential for e in vm_policy_entries({"policy": [
-                {"host": "a.example", "credential": "tok"},
-                {"host": "b.example"},
-                {"host": "c.example", "credential": "  "},
-                {"host": "d.example", "credential": 7}]})],
-            ["tok", None, None, None])
-
 
 class TestRung6PolicyDocument(unittest.TestCase):
     """The `credential` key in the inspector's policy document."""
 
     def _net(self, credential):
-        entry = {"host": "api.example", "methods": ["GET"], "paths": ["/v1/*"]}
-        if credential:
-            entry["credential"] = credential
-        return {"hosts": ["api.example"], "policy": [entry],
+        return {"rule": [rule("api.example", credential, method="GET",
+                              path="/v1/*")],
                 "credential": [{"name": "tok", "placeholder": "P",
                                 "env": "A"}] if credential else []}
 
-    def test_an_entry_with_a_credential_carries_its_name(self):
+    def test_a_rule_with_a_credential_carries_the_brokers_id(self):
+        from credential_entries import broker_credential
         from egress_policy import vm_inspect_policy
-        self.assertEqual(vm_inspect_policy(self._net("tok"))["policy"][0]
-                         ["credential"], "tok")
+        self.assertEqual(
+            vm_inspect_policy("web", self._net("tok"))["rules"][0]["credential"],
+            broker_credential("web", "tok")[1])
 
-    def test_an_entry_without_one_carries_no_key_at_all(self):
+    def test_a_rule_without_one_carries_no_key_at_all(self):
         """Sparse, not null, and this is the half that fails alone.
 
         A writer emitting `"credential": null` unconditionally passes the test
         above and fails only here -- and what it costs is the drift signal: the
-        digest of EVERY filtered VM on the fleet changes at upgrade, so every
-        one of them reports drift and the report stops being read.
+        digest of EVERY filtered VM changes at upgrade, so every one of them
+        reports drift and the report stops being read.
         """
         from egress_policy import vm_inspect_policy
-        self.assertNotIn("credential", vm_inspect_policy(self._net(None))
-                         ["policy"][0])
+        self.assertNotIn("credential", vm_inspect_policy("web", self._net(None))
+                         ["rules"][0])
 
-    def test_a_credential_free_document_is_byte_identical_across_the_change(self):
+    def test_a_credential_free_document_is_these_bytes(self):
         """The concrete form of the rule above, in the bytes drift compares."""
         from egress_policy import vm_inspect_policy_text
         self.assertEqual(
-            vm_inspect_policy_text(self._net(None)),
+            vm_inspect_policy_text("web", self._net(None)),
             '{\n'
-            '  "hosts": [\n'
-            '    "api.example"\n'
-            '  ],\n'
+            '  "default": {\n'
+            '    "action": "block"\n'
+            '  },\n'
             '  "internal_expected": [],\n'
-            '  "policy": [\n'
+            '  "rules": [\n'
             '    {\n'
+            '      "action": "allow",\n'
             '      "host": "api.example",\n'
-            '      "methods": [\n'
-            '        "GET"\n'
-            '      ],\n'
-            '      "paths": [\n'
-            '        "/v1/*"\n'
-            '      ]\n'
+            '      "method": "GET",\n'
+            '      "path": "/v1/*"\n'
             '    }\n'
             '  ],\n'
-            '  "splice": [],\n'
             '  "tls": "inspect"\n'
             '}\n')
 
@@ -3988,13 +3557,14 @@ class TestRung6PolicyDocument(unittest.TestCase):
         the key is emitted unconditionally."""
         from egress_policy import vm_inspect_policy_text
         from moatery.inspect_document import inspect_policy_digest
-        bare = inspect_policy_digest(vm_inspect_policy_text(self._net(None)))
+        bare = inspect_policy_digest(
+            vm_inspect_policy_text("web", self._net(None)))
         with_cred = inspect_policy_digest(
-            vm_inspect_policy_text(self._net("tok")))
+            vm_inspect_policy_text("web", self._net("tok")))
         self.assertNotEqual(bare, with_cred)
         self.assertEqual(
             bare,
-            inspect_policy_digest(vm_inspect_policy_text(self._net(None))))
+            inspect_policy_digest(vm_inspect_policy_text("web", self._net(None))))
 
     def test_no_address_placeholder_or_env_reaches_the_document(self):
         """The listener derives the address from its own uid, and decides
@@ -4002,7 +3572,7 @@ class TestRung6PolicyDocument(unittest.TestCase):
         non-deterministic w.r.t. the TOML or leak the fiction into a file the
         guest-facing process reads."""
         from egress_policy import vm_inspect_policy_text
-        text = vm_inspect_policy_text(self._net("tok"))
+        text = vm_inspect_policy_text("web", self._net("tok"))
         self.assertNotIn("127.129", text)
         self.assertNotIn("placeholder", text)
         self.assertNotIn('"env"', text)

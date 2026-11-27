@@ -1568,10 +1568,15 @@ name = "test-vm-filtered"
 
 [vm.network]
 egress = "filtered"
-hosts = ["api.example.com"]
 
 [vm]
 image = "example.com/guest:latest"
+
+[[vm.network.rule]]
+method = "*"
+host = "api.example.com"
+path = "*"
+action = "allow"
 """
         config = _make_config(toml, 'test-vm-filtered')
         substrate = VMSubstrate(config, None)
@@ -1590,7 +1595,13 @@ name = "test-hosts"
 image = "example.com/test:latest"
 
 [network]
-hosts = ["*.pypi.org"]
+
+[[network.rule]]
+method = "*"
+host = "*.pypi.org"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
         substrate = ContainerSubstrate(_make_config(toml, 'test-hosts'), MagicMock())
         self.assertTrue(substrate.uses_inspect())
@@ -1621,8 +1632,12 @@ name = "test-policy"
 [container]
 image = "example.com/test:latest"
 
-[[network.policy]]
+[[network.rule]]
+method = "*"
 host = "api.example.com"
+path = "*"
+action = "allow"
+
 """
         substrate = ContainerSubstrate(_make_config(toml, 'test-policy'), MagicMock())
         self.assertTrue(substrate.uses_inspect())
@@ -1637,7 +1652,13 @@ image = "example.com/test:latest"
 
 [network]
 mode = "host"
-hosts = ["*.pypi.org"]
+
+[[network.rule]]
+method = "*"
+host = "*.pypi.org"
+path = "*"
+action = "splice"
+reason = "fixture"
 """
         substrate = ContainerSubstrate(_make_config(toml, 'test-hostmode'), MagicMock())
         self.assertFalse(substrate.uses_inspect())
@@ -2665,7 +2686,9 @@ pull = "never"
         mock_r.assert_called_once()
 
 
-    FILTERED_TOML = SINGLE_TOML + '\n[network]\nhosts = ["pypi.org"]\n'
+    FILTERED_TOML = SINGLE_TOML + (
+        '\n[[network.rule]]\nmethod = "*"\nhost = "pypi.org"\npath = "*"\n'
+        'action = "splice"\nreason = "fixture"\n')
 
     def test_filtered_update_fetches_instead_of_pulling(self):
         """A filtered workload's pull would land on its own inspector."""

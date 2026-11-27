@@ -167,8 +167,8 @@ def parse_vm_allow(entry, *, filtered: bool = True) -> VmAllowEntry:
             f"{spec!r}: port {port} is redirected into this workload's egress "
             f"inspector before `allow` is consulted, so the element would be "
             f"armed and never matched. The redirect keys on the workload uid "
-            f"and the port alone. Allowlist the hostname in .hosts, which is "
-            f"where 80 and 443 are decided")
+            f"and the port alone. Name the host in a [[vm.network.rule]], "
+            f"which is where 80 and 443 are decided")
 
     # Checked here rather than beside the schema, because this is the single
     # funnel every allow entry passes through: `validate_egress` (vm_egress_validate) calls it for

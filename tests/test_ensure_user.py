@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-from tests import REPO_ROOT, load_script
+from tests import REPO_ROOT, load_script, rule, splice
 
 # `lib/` reaches sys.path via tests/__init__, so this import follows it.
 import ensure_common
@@ -1276,7 +1276,7 @@ class TestBuildCloudInitIsoTemplateMode(unittest.TestCase):
     # while being quietly wrong. Both omissions are refused at build time, for
     # the same reason as the host-key contract above.
 
-    _FILTERED_NET = {"egress": "filtered", "hosts": ["example.com"]}
+    _FILTERED_NET = {"egress": "filtered", "rule": [rule("example.com")]}
 
     def _seed(self, body: str = "") -> None:
         (self.config_dir / "user-data").write_text("#cloud-config\n" + body)
@@ -3987,7 +3987,7 @@ class ContainerEgressCaGateTest(unittest.TestCase):
         return {attr: m.called for attr, m in gated.items()}
 
     def test_a_triggered_container_gets_the_ca_and_the_pki_dirs(self):
-        ran = self._drive({"hosts": ["example.test"]})
+        ran = self._drive({"rule": [splice("example.test")]})
         self.assertEqual(ran, {a: True for a in self._GATED}, ran)
 
     def test_an_untriggered_container_gets_none_of_it(self):
@@ -3997,20 +3997,19 @@ class ContainerEgressCaGateTest(unittest.TestCase):
         ran = self._drive(None)
         self.assertEqual(ran, {a: False for a in self._GATED}, ran)
 
-    def test_a_policy_entry_alone_is_enough(self):
-        """The gate reads container_uses_inspect(), which fires on any of the
-        three triggers -- not on `hosts` alone. A version that checked for
-        `hosts` would leave a policy-only workload terminating TLS with a CA
-        that was never generated."""
+    def test_an_allow_rule_is_enough(self):
+        """The gate reads container_uses_inspect(), which fires on any
+        trigger. A version that missed one would leave a workload
+        terminating TLS with a CA that was never generated."""
         ran = self._drive({"ca_delivery": "env",
-                           "policy": [{"host": "example.test"}]})
+                           "rule": [rule("example.test")]})
         self.assertEqual(ran, {a: True for a in self._GATED}, ran)
 
     def test_host_mode_gets_none_of_it_despite_a_trigger(self):
         """Pins the host-mode silent disable at this layer too: host mode is not
         inspected, so provisioning it a CA would put trust material on disk for
         an inspector that never runs."""
-        ran = self._drive({"mode": "host", "hosts": ["example.test"]})
+        ran = self._drive({"mode": "host", "rule": [splice("example.test")]})
         self.assertEqual(ran, {a: False for a in self._GATED}, ran)
 
 

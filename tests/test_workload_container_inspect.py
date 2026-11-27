@@ -14,7 +14,7 @@ from unittest import mock
 
 import inspect_arm
 from container_network_config import container_uses_inspect
-from tests import load_script
+from tests import load_script, splice
 
 
 class TestInspectionAppliesDelegatesToTheSharedPredicate(unittest.TestCase):
@@ -26,7 +26,7 @@ class TestInspectionAppliesDelegatesToTheSharedPredicate(unittest.TestCase):
         self.assertIs(inspect_arm.CONTAINER.applies, container_uses_inspect)
 
     def test_a_triggered_config_applies(self):
-        config = {"network": {"hosts": ["example.com"]}}
+        config = {"network": {"rule": [splice("example.com")]}}
         self.assertTrue(inspect_arm.CONTAINER.applies(config))
 
     def test_an_untriggered_config_does_not_apply(self):

@@ -85,8 +85,9 @@ def bundle(name, image, pull, filtered=True, shell=False):
         f"command = {command}", "",
     ]
     if filtered:
-        lines += ["[network]", 'hosts = ["pypi.org"]', 'tls = "inspect"',
-                  'ca_delivery = "env"', ""]
+        lines += ["[network]", 'tls = "inspect"', 'ca_delivery = "env"', "",
+                  "[[network.rule]]", 'method = "*"', 'host = "pypi.org"',
+                  'path = "*"', 'action = "allow"', ""]
     return "\n".join(lines) + "\n"
 
 
