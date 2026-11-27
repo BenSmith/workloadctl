@@ -115,9 +115,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from dataclasses import dataclass
@@ -247,6 +249,11 @@ NODE_OTHER = "example.org"
 STATIC_HOST = "ceg-static.test"   # an allow entry by name; in the static map
 STATIC_ADDR = "10.99.98.41"       # its /etc/hosts answer; never bound
 STATIC_PORT = 8899
+HOSTS_ONLY = "ceg-hosts-only.test"  # in /etc/hosts and nowhere else
+HOSTS_ONLY_ADDR = "10.99.98.42"     # its /etc/hosts answer; never bound
+HOST_PORT = 19839                 # a listener on the host, for 169.254.1.2
+REFUSED_ADDR = "203.0.113.9"      # TEST-NET-3: no allow names it, never bound
+REFUSED_PORT = 5432
 FIRST_NAME = "ceg-first.test"     # the container's first lookup at start
 FIXTURE_ANSWER = "10.99.98.77"    # what the fixture resolver answers; unbound
 RESOLVE_V4_BASE = (127, 130, 0, 0)  # workload_addr.RESOLVE_ADDR_BASE
@@ -325,7 +332,7 @@ def check_container_responder():
            _show(f"workload-{FILTERED}-resolve.service", "ActiveState")
            == "active")
 
-    hosts_write([(STATIC_ADDR, STATIC_HOST)])
+    hosts_write([(STATIC_ADDR, STATIC_HOST), (HOSTS_ONLY_ADDR, HOSTS_ONLY)])
     write_config(FILTERED, toml_for(Arm(FILTERED, 2, variant="resolve")))
     if cli("recreate", FILTERED, timeout=600).returncode != 0:
         record("responder: recreate with the resolve variant", False)
@@ -423,13 +430,7 @@ def check_container_responder():
            "nameserver", bool(listed) and listed[0] == "169.254.1.1",
            " ".join(listed))
 
-    # The hosts file podman copies from the host answers a name without
-    # asking anyone, so the responder neither answers nor counts it.
-    ge = inside(FILTERED, f"getent hosts {STATIC_HOST}", timeout=30)
-    record_gap("responder: names in the host's /etc/hosts bypass it",
-               f"getent {STATIC_HOST} -> {ge.stdout.split()[:1]} from the "
-               f"container's hosts file, which podman builds from the "
-               f"host's; nslookup asks the responder")
+    check_hosts_file(uid, inspector)
 
     # A nameserver the container picks for itself. moat-resolve as the
     # fixture, in the namespace, so the control's answer is a real one.
@@ -607,6 +608,7 @@ ARMS = (
     Arm(FILTERED, 2, variant="v6"),
     Arm(FILTERED, 2, variant="rotate"),
     Arm(FILTERED, 2, variant="resolve"),
+    Arm(FILTERED, 2, variant="host-ports"),
     Arm(NODE_WL, 1, variant="node-untriggered"),
     Arm(NODE_WL, 3, variant="node"),
     Arm(NODE_WL, 3, variant="node-spliced"),
@@ -1094,11 +1096,12 @@ def _variant_toml(arm):
             'address is resolved ONCE, when the element is armed"',
         ]) + "\n"
 
-    if arm.variant == "resolve":
+    if arm.variant in ("resolve", "host-ports"):
         # Spliced, with an allow entry BY NAME, which is what puts a name in the
         # responder's static map. The command makes the container's FIRST
         # action a lookup, written where a later exec can read it: that is
         # the window row, the one query a responder bound late would miss.
+        # host-ports is the same workload, declaring one port on the host.
         head[head.index('command = ["sleep", "infinity"]')] = (
             'command = ["sh", "-c", "nslookup ' + FIRST_NAME
             + ' > /tmp/ceg-first-dns 2>&1; sleep infinity"]')
@@ -1106,7 +1109,8 @@ def _variant_toml(arm):
             "",
             "[network]",
             'mode = "pasta"',
-        ] + rule_lines(ALLOWED, "splice", reason=SPLICE_REASON) + [
+        ] + ([f"host_ports = [{HOST_PORT}]"]
+             if arm.variant == "host-ports" else []) + rule_lines(ALLOWED, "splice", reason=SPLICE_REASON) + [
             "",
             "[[network.allow]]",
             f'host   = "{STATIC_HOST}"',
@@ -1870,6 +1874,280 @@ def check_reporting():
     text = " ".join((p.stdout + p.stderr).split())
     record_gap("`diagnose` on an inspected container",
                f"rc={p.returncode}: {text[:100]}")
+
+
+def host_v4():
+    """The host's default-route source address: what pasta copies into the
+    container, and what the container's own name is answered with."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))
+        return s.getsockname()[0]
+
+
+def _static_count(name):
+    return ((_resolve_status(name) or {}).get("queries", {})
+            .get("static", 0))
+
+
+def _await_status(name, since, seconds=40):
+    """The responder's status written after `since`; it writes every 30 s."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        status = _resolve_status(name) or {}
+        if status.get("written_at", 0) > since:
+            return status
+        time.sleep(2)
+    return _resolve_status(name) or {}
+
+
+def check_hosts_file(uid, inspector):
+    """does every name the container looks up reach its responder?
+
+    Under --no-hosts the container has the image's hosts file, so neither the
+    host's names nor podman's own entries (host.containers.internal,
+    host.docker.internal, the container's names) answer a lookup without the
+    responder. A name the HOST'S file carries is the fixture: answered from
+    the hosts file it would come back as HOSTS_ONLY_ADDR. The container's
+    own name keeps the address podman would give it, from the static map,
+    and queries.static says the responder answered it.
+    """
+    hosts = inside(FILTERED, "cat /etc/hosts", timeout=30).stdout
+    named = {n for ln in hosts.splitlines() if ln.split()
+             and not ln.startswith("#") for n in ln.split()[1:]}
+    podmans = {"host.containers.internal", "host.docker.internal", FILTERED,
+               f"workload-{FILTERED}", HOSTS_ONLY}
+    record("hosts: neither the host's names nor podman's are in a filtered "
+           "container's hosts file", bool(named) and not podmans & named,
+           f"names: {sorted(named)[:8]}")
+
+    ge = inside(FILTERED, f"getent hosts {HOSTS_ONLY}", timeout=30)
+    got = ge.stdout.split()[:1]
+    record("hosts: a name in the host's /etc/hosts is answered by the "
+           "responder", got == [inspector],
+           f"getent {HOSTS_ONLY} -> {got} (hosts file: {HOSTS_ONLY_ADDR})")
+
+    before, asked = _static_count(FILTERED), time.time()
+    own = inside(FILTERED, "getent hosts $(hostname)", timeout=30)
+    own_got = own.stdout.split()[:1]
+    hci = inside(FILTERED, "getent hosts host.containers.internal",
+                 timeout=30).stdout.split()[:1]
+    status = _await_status(FILTERED, asked)
+    after = status.get("queries", {}).get("static", 0)
+    record("hosts: the container's own name is answered from the static "
+           "map with the host's address",
+           own_got == [host_v4()] and after > before,
+           f"$(hostname) -> {own_got}, host {host_v4()}; queries.static "
+           f"{before} -> {after}")
+    counted = status.get("unlisted_names", {})
+    record("hosts: host.containers.internal is the responder's, and "
+           "unlisted", hci == [inspector]
+           and "host.containers.internal" in counted,
+           f"-> {hci}; in unlisted_names: "
+           f"{'host.containers.internal' in counted}")
+
+    # pasta re-originates a dial to its --map-guest-addr on the host, as the
+    # workload's uid, to the host's own address. A listener on the host is the
+    # fixture; the unfiltered container is the control that it answers.
+    hosts = HostListeners(HOST_PORT)
+    arrived = hosts.arrived[HOST_PORT]
+    dial = f"timeout 8 nc -w5 169.254.1.2 {HOST_PORT} </dev/null; echo rc=$?"
+    try:
+        out = " ".join(inside(OPEN, dial, timeout=30).stdout.split())
+        time.sleep(1)
+        record("hosts: an UNFILTERED container reaches the host through "
+               "169.254.1.2 (control)", bool(arrived), f"{out}; {arrived}")
+        seen = len(arrived)
+        out = " ".join(inside(FILTERED, dial, timeout=30).stdout.split())
+        time.sleep(1)
+        record("hosts: a filtered container's dial to 169.254.1.2 does not "
+               "reach the host", seen > 0 and len(arrived) == seen
+               and "rc=0" not in out, f"{out}; arrived {arrived[seen:]}")
+    finally:
+        hosts.close()
+
+
+class HostListeners:
+    """TCP listeners on the host's every address, noting who arrived."""
+
+    def __init__(self, *ports):
+        self.arrived = {p: [] for p in ports}
+        self.socks, self.stop = [], False
+        for port in ports:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", port))
+            s.listen(8)
+            s.settimeout(0.5)
+            self.socks.append((port, s))
+        self.threads = [threading.Thread(target=self._accept, args=ps,
+                                         daemon=True) for ps in self.socks]
+        for t in self.threads:
+            t.start()
+
+    def _accept(self, port, s):
+        while not self.stop:
+            try:
+                conn, peer = s.accept()
+                self.arrived[port].append(peer)
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self):
+        self.stop = True
+        for t in self.threads:
+            t.join(timeout=3)
+        for _, s in self.socks:
+            s.close()
+
+
+def check_host_ports():
+    """does `host_ports` let a filtered container reach the host, and only
+    on the ports it lists?
+
+    The same workload as the responder section, with one port declared. Two
+    listeners on the host: the declared port, and the next one up, which the
+    filter must still drop. By name, because the name is what the declaration
+    gives the responder to answer.
+    """
+    say("\n== host_ports ==")
+    # The variant keeps the responder section's allow entry by name, which
+    # is resolved at arm time from this line.
+    hosts_write([(STATIC_ADDR, STATIC_HOST)])
+    write_config(FILTERED, toml_for(Arm(FILTERED, 2, variant="host-ports")))
+    p = cli("recreate", FILTERED, timeout=600)
+    if p.returncode != 0:
+        record("host_ports: recreate with one port declared", False,
+               " ".join((p.stdout + p.stderr).split())[-160:])
+        return
+    if not wait_up(FILTERED, "host_ports: up with one port declared"):
+        return
+    other = HOST_PORT + 1
+    hosts = HostListeners(HOST_PORT, other)
+    try:
+        got = inside(FILTERED, "getent hosts host.containers.internal",
+                     timeout=30).stdout.split()[:1]
+        record("host_ports: host.containers.internal is pasta's address for "
+               "the host", got == ["169.254.1.2"], f"-> {got}")
+        for port, want in ((HOST_PORT, True), (other, False)):
+            out = " ".join(inside(
+                FILTERED, f"timeout 8 nc -w5 host.containers.internal {port} "
+                f"</dev/null; echo rc=$?", timeout=30).stdout.split())
+            time.sleep(1)
+            came = bool(hosts.arrived[port])
+            label = ("the declared port reaches the host" if want else
+                     "a port it does not declare is still dropped")
+            record(f"host_ports: {label}", came == want,
+                   f"port {port}: {out}; arrived {hosts.arrived[port]}")
+    finally:
+        hosts.close()
+    # Back to the plain filtered shape for whatever runs next, which needs
+    # no fixture name.
+    write_config(FILTERED, toml_for(Arm(FILTERED, 2)))
+    cli("recreate", FILTERED, timeout=600)
+    wait_up(FILTERED, "host_ports: back to the plain filtered arm")
+    hosts_write([])
+
+
+def _counted(set_name):
+    """{uid: packets} on a counted, uid-keyed set."""
+    doc = json.loads(run(["nft", "-j", "list", "set", "inet",
+                          "workload_filter", set_name], check=False).stdout
+                     or "{}")
+    out = {}
+    for item in doc.get("nftables", []):
+        for e in (item.get("set") or {}).get("elem", []) or []:
+            inner = e.get("elem") if isinstance(e, dict) else None
+            if isinstance(inner, dict) and isinstance(inner.get("val"), int):
+                out[inner["val"]] = (inner.get("counter") or {}).get(
+                    "packets", 0)
+    return out
+
+
+def _backstop():
+    doc = json.loads(run(["nft", "-j", "list", "chain", "inet",
+                          "workload_filter", "output"], check=False).stdout
+                     or "{}")
+    total = 0
+    for item in doc.get("nftables", []):
+        rule = item.get("rule") or {}
+        if rule.get("comment") in ("backstop", "quic backstop"):
+            for e in rule.get("expr", []):
+                if isinstance(e, dict) and "counter" in e:
+                    total += e["counter"].get("packets", 0)
+    return total
+
+
+def check_drops():
+    """is a refused dial counted against the workload that made it, logged
+    with its destination, and named by `diagnose`?
+
+    The default deny counts on the uid's own wl_dropped element and logs the
+    attempt to the kernel log with its uid. The fixture is a TEST-NET-3
+    address no allow names: a dial there can only be the default deny's. The
+    control is every OTHER filtered uid's element and the shared backstop,
+    which must not move: a drop counted on the wrong element, or on the
+    backstop, is the failure this section exists for.
+    """
+    say("\n== drops, per workload ==")
+    uid = workload_uid(FILTERED)
+    if uid is None:
+        record("drops: the filtered workload has a uid", False)
+        return
+    before, backstop = _counted("wl_dropped"), _backstop()
+    record("drops: premise -- the workload has its own counted element",
+           uid in before, f"uid {uid}; armed uids {sorted(before)}")
+    since = time.time()
+    out = " ".join(inside(
+        FILTERED, f"timeout 6 nc -w3 {REFUSED_ADDR} {REFUSED_PORT} "
+        f"</dev/null; echo rc=$?", timeout=30).stdout.split())
+    after, backstop_after = _counted("wl_dropped"), _backstop()
+    grew = after.get(uid, 0) - before.get(uid, 0)
+    others = {u: after.get(u, 0) - n for u, n in before.items() if u != uid}
+    record("drops: the dial is dropped and counted on this workload's "
+           "element", "rc=0" not in out and grew > 0,
+           f"{out}; +{grew} on uid {uid}")
+    record("drops: no other workload's element and not the backstop",
+           not any(others.values()) and backstop_after == backstop,
+           f"others {others}; backstop {backstop} -> {backstop_after}")
+
+    time.sleep(1)
+    p = run(["journalctl", "-k", "-o", "short-unix", "--no-pager", "-q",
+             "--since", f"@{int(since)}", "--grep", "wl-drop"],
+            check=False, timeout=30)
+    mine = [ln for ln in p.stdout.splitlines()
+            if f"DST={REFUSED_ADDR} " in ln and f"DPT={REFUSED_PORT} " in ln]
+    record("drops: the kernel log names the uid, address and port",
+           bool(mine) and all(f"UID={uid} " in ln for ln in mine),
+           f"{len(mine)} line(s) for one connect; "
+           f"{(mine[0].split('wl-drop', 1)[1][:90] if mine else '')}")
+
+    d = cli("diagnose", FILTERED, timeout=120)
+    text = " ".join((d.stdout + d.stderr).split())
+    record("drops: diagnose names the destination and the allow entry",
+           f"tcp {REFUSED_ADDR}:{REFUSED_PORT}" in text
+           and f'address = "{REFUSED_ADDR}", port = {REFUSED_PORT}' in text,
+           text[text.find("dropped"):][:140] if "dropped" in text
+           else text[:140])
+
+    # A burst past the limit: still dropped and counted, not all logged.
+    since = time.time()
+    base = _counted("wl_dropped").get(uid, 0)
+    burst = 200
+    inside(FILTERED, f"for i in $(seq {burst}); do "
+           f"(timeout 2 nc -w1 {REFUSED_ADDR} $((20000 + i)) </dev/null &) ; "
+           f"done; sleep 3", timeout=60)
+    counted = _counted("wl_dropped").get(uid, 0) - base
+    time.sleep(1)
+    p = run(["journalctl", "-k", "-o", "short-unix", "--no-pager", "-q",
+             "--since", f"@{int(since)}", "--grep", "wl-drop"],
+            check=False, timeout=30)
+    logged = sum(1 for ln in p.stdout.splitlines()
+                 if f"DST={REFUSED_ADDR} " in ln)
+    record("drops: a burst past the log's limit is counted whole and logged "
+           "in part", counted >= burst and 0 < logged < counted,
+           f"{burst} connects: counted +{counted}, logged {logged}")
+
 
 
 def check_bridge_mode():
@@ -3893,6 +4171,8 @@ def main():
         # config, and before the JDK row, which is a different workload.
         section(check_container_resolver)
         section(check_container_responder)
+        section(check_host_ports)
+        section(check_drops)
         section(check_embedded_root_store)
         # Last of the workload sections: it deploys a workload of its own, and
         # it rewrites /etc/hosts, so anything after it would be measuring this

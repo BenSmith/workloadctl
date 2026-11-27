@@ -57,21 +57,19 @@ def nft_set_elements(payload) -> list:
     return []
 
 
-def nft_drop_counter(payload) -> tuple[int, int] | None:
-    """(packets, bytes) on the set-guarded drop rule, or None if absent.
+def nft_drop_counter(payload, comment: str) -> tuple[int, int] | None:
+    """(packets, bytes) on the counted drop rule carrying `comment`, or None.
 
-    NOTE this counter is **host-wide across every filtered VM**, not
-    per-workload: there is one drop rule and it is guarded on set membership,
-    so every filtered workload's dropped packets land on the same counter.
-    Callers must not present it as belonging to one workload.
+    The backstops are found by comment: the output chain has several counted
+    drops, and the first one is not the default deny. A backstop is shared by
+    every filtered workload; anything on it is a filtered uid with no element
+    in the counted set ahead of it.
     """
     for item in (payload or {}).get("nftables", []):
         rule = item.get("rule") if isinstance(item, dict) else None
-        if not rule:
+        if not rule or rule.get("comment") != comment:
             continue
         exprs = rule.get("expr", [])
-        if not any("drop" in e for e in exprs if isinstance(e, dict)):
-            continue
         for expr in exprs:
             if isinstance(expr, dict) and "counter" in expr:
                 counter = expr["counter"]
@@ -111,7 +109,7 @@ def nft_element_counter(payload, uid: int) -> tuple[int, int] | None:
         if not isinstance(inner, dict):
             continue
         val = inner.get("val")
-        parts = val.get("concat") if isinstance(val, dict) else None
+        parts = val.get("concat") if isinstance(val, dict) else [val]
         if not parts or parts[0] != uid:
             continue
         counter = inner.get("counter")

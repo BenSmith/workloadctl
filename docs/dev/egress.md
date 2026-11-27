@@ -313,10 +313,15 @@ the translated destination and walks these groups in order:
 7. Loopback destinations (`127.0.0.0/8`, `::1`) from a filtered uid are
    accepted: the management address, the responder and a stub resolver.
 8. The inspector's cgroup is accepted to anywhere else.
-9. UDP 443 from a filtered uid is dropped on a counter of its own, so
-   HTTP/3's silent fallback can be told apart.
-10. Everything else from a filtered uid is dropped, on one counter shared
-    by every filtered workload.
+9. UDP 443 from a filtered uid is dropped, counted on the uid's own
+   `wl_quic` element, so HTTP/3's silent fallback can be told apart.
+10. Everything else from a filtered uid is dropped. Each attempt is logged
+    first (prefix `wl-drop `, with its uid, rate limited host-wide): a
+    dropped SYN never enters conntrack, so every retransmission is
+    `ct state new` again, and the drop counts on the uid's own `wl_dropped`
+    element. Each drop has a shared backstop behind it, found by its
+    comment, for a filtered uid with no element: `diagnose` reports
+    anything on it as an arming fault.
 
 The packet arrives on `lo`, passes the input chain, and the socket unit
 hands the connection to `moat-inspect`. The inspector reads the ClientHello,

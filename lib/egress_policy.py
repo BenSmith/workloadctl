@@ -36,6 +36,7 @@ from pathlib import Path
 
 from config_parser import SOCKET_DIR, infer_workload_mode, parse_rules
 from container_network_config import (
+    HOST_GUEST_ADDR, HOST_NAMES, container_host_ports,
     container_effective_tls_mode,
     container_internal_entries,
     container_uses_inspect,
@@ -215,7 +216,31 @@ def resolve_static_path(name: str) -> str:
     return f"{policy_dir(name)}/{RESOLVE_STATIC_FILE}"
 
 
-def resolve_static(resolved) -> dict[str, list[str]]:
+def container_own_names(name: str, config: dict,
+                        host: str | None) -> dict[str, list[str]]:
+    """The names podman's hosts file would answer, for the static map.
+
+    A container with a responder runs under `--no-hosts`, so its hostname
+    and podman's container names reach the responder, which gives them the
+    answers podman would: the hostname gets `host`, the address pasta
+    copies from the host (loopback when there is none), and in a pod each member's name
+    loopback, the netns being the pod's.
+    """
+    own = [host] if host else ["127.0.0.1"]
+    if infer_workload_mode(config) == "pod":
+        names = {f"workload-{name}": own}
+        for c in config.get("containers", []):
+            names[f"workload-{name}-{c['name']}"] = ["127.0.0.1"]
+    else:
+        names = {name: own, f"workload-{name}": own}
+    # Declared, the host is reachable by podman's names; undeclared, they
+    # are unlisted and get the inspector's address.
+    if container_host_ports(config.get("network", {})):
+        names.update({n: [HOST_GUEST_ADDR] for n in HOST_NAMES})
+    return {normalize_hostname(k): list(v) for k, v in names.items()}
+
+
+def resolve_static(resolved, own=None) -> dict[str, list[str]]:
     """The responder's static map for one workload: name to addresses.
 
     The `allow`-by-name entries, which moat-resolve answers from this map
@@ -231,8 +256,11 @@ def resolve_static(resolved) -> dict[str, list[str]]:
     either substrate's `allow` entry, so the map holds the addresses that were
     ARMED -- see vm_filter_elements for why a second resolution is a
     different question.
+
+    `own` is container_own_names' map, which an `allow` entry for the same
+    name adds to.
     """
-    static: dict[str, list[str]] = {}
+    static: dict[str, list[str]] = {k: list(v) for k, v in (own or {}).items()}
     for entry, addresses in resolved:
         if entry.host is None:
             continue

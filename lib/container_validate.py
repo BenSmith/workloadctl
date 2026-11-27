@@ -25,13 +25,14 @@ from container_network_config import (
     container_tls_reason,
 )
 from credential_entries import validate_credential_entries
+from egress_policy import container_uses_resolve
 from guest_ca import RESERVED_GUEST_ENV
 from moatery.inspect_document import TLS_DEFAULT, TLS_MODES
 from rules_validate import internal_is_reachable, validate_rules
 
 CONTAINER_NETWORK_KEYS = (
     "mode", "ports", "allow", "internal", "rule", "default", "credential",
-    "tls", "tls_reason", "ca_delivery", "ca_mount_path")
+    "tls", "tls_reason", "ca_delivery", "ca_mount_path", "host_ports")
 
 
 def _unknown_entry_keys(table: str, item: dict, keys: tuple) -> list[str]:
@@ -102,6 +103,30 @@ def validate_publish_ports(ports, where: str) -> list[str]:
     return errors
 
 
+def _validate_host_ports(net: dict, config: dict | None) -> list[str]:
+    if "host_ports" not in net:
+        return []
+    raw = net["host_ports"]
+    ok = (isinstance(raw, list) and all(
+        isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536
+        for p in raw))
+    if not ok:
+        return [f"[network].host_ports must be a list of port numbers "
+                f"(1-65535), got {raw!r}"]
+    errors = []
+    if len(set(raw)) != len(raw):
+        errors.append(f"[network].host_ports lists a port twice: {raw!r}")
+    if not container_uses_resolve(config if config is not None
+                                  else {"network": net}):
+        errors.append(
+            "[network].host_ports is for a filtered container on pasta, in "
+            "single or pod mode: there the responder answers "
+            "host.containers.internal and the filter admits these ports to "
+            "the host. Without a filter the container reaches the host "
+            "already; remove host_ports, or add the rules that filter it.")
+    return errors
+
+
 def validate_container_network(net: dict, config: dict | None = None) -> list[str]:
     """Validate [network] on a container workload. Returns a list of error
     strings. Covers the egress keys, the refusal of a [[network.http2]]
@@ -131,6 +156,7 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     # check. Runs before the host-mode branch: a malformed port is a typo in
     # any mode, even one that ignores ports.)
     errors.extend(validate_publish_ports(net.get("ports"), "[network].ports"))
+    errors.extend(_validate_host_ports(net, config))
 
     # Refused by name, as [[vm.network.http2]] is: the table is not
     # read, and one accepted without a word reads as h2 kept for the host.

@@ -129,6 +129,7 @@ class TestSkeleton(unittest.TestCase):
         this test has no carve-out: EVERY output-chain drop carries a set.
         """
         guards = (f"@{NFT_SET_FILTERED}", f"@{NFT_SET_EGRESS_CG}",
+                  "@wl_dropped", "@wl_quic",
                   f"@{NFT_SET_INSPECT_SELF}", f"@{NFT_SET_INSPECT_SELF6}",
                   f"@{NFT_SET_INSPECT_LIVE}", f"@{NFT_SET_INSPECT_LIVE6}")
         # The output chain only. The input chain's drops are deliberately
@@ -565,8 +566,13 @@ class TestRuleOrderIsPinned(unittest.TestCase):
         ("loopback accept v4",      ("@wl_filtered", "oif lo", "ip  daddr 127.0.0.0/8", "accept")),
         ("loopback accept v6",      ("@wl_filtered", "oif lo", "ip6 daddr ::1", "accept")),
         ("re-originator egress",    ("@wl_egress_cg", "accept")),
-        ("HTTP/3 counted drop",     ("@wl_filtered", "udp dport 443", "counter drop")),
-        ("default drop",            ("@wl_filtered", "counter drop")),
+        ("HTTP/3 drop, per workload", ("udp dport 443", "@wl_quic", "drop")),
+        ("HTTP/3 backstop",         ("@wl_filtered", "udp dport 443", "counter drop",
+                                     'comment "quic backstop"')),
+        ("drop log",                ("@wl_filtered", "ct state new", "limit rate",
+                                     'log prefix "wl-drop "', "flags skuid")),
+        ("default drop, per workload", ("@wl_dropped", "drop")),
+        ("default drop backstop",   ("@wl_filtered", "counter drop", 'comment "backstop"')),
     ]
 
     @classmethod
@@ -795,11 +801,15 @@ class TestInputChain(unittest.TestCase):
 
 
 class TestElementModel(unittest.TestCase):
-    def test_uid_alone_goes_in_the_membership_set(self):
+    def test_uid_alone_goes_in_the_membership_sets(self):
+        """wl_filtered, and the two counted sets whose element is this
+        workload's own drop count: a uid armed in one but not the others
+        lands on the shared backstop."""
         cmds = vm_filter_commands(10001, [], "add")
-        self.assertEqual(len(cmds), 1)
-        self.assertIn(NFT_SET_FILTERED, cmds[0])
-        self.assertIn("{ 10001 }", cmds[0])
+        self.assertEqual({c[5] for c in cmds},
+                         {NFT_SET_FILTERED, "wl_dropped", "wl_quic"})
+        for c in cmds:
+            self.assertEqual(c[-1], "{ 10001 }")
 
     def test_entries_are_split_by_family(self):
         cmds = vm_filter_commands(
@@ -1219,6 +1229,20 @@ class TestFilterHelper(_FilterFixture, unittest.TestCase):
         self.assertIn("10001", deleted)
         self.assertNotIn("10002", deleted)
 
+    def test_down_removes_this_workloads_counted_elements(self):
+        """A counted set lists its elements wrapped with their counter; a
+        purge that read only the bare shape would leave them armed."""
+        def counted(uid):
+            return {"elem": {"val": uid,
+                             "counter": {"packets": 3, "bytes": 180}}}
+        self.listing = {"wl_dropped": [counted(10001), counted(10002)],
+                        "wl_quic": [counted(10001)]}
+        self._net(egress="filtered")
+        self.mod.down("vm1")
+        deleted = {c[5]: c[-1] for c in self._deletes()}
+        self.assertEqual(deleted, {"wl_dropped": "{ 10001 }",
+                                   "wl_quic": "{ 10001 }"})
+
     def test_down_is_quiet_when_nothing_is_armed(self):
         self._net(egress="filtered")
         self.assertEqual(self.mod.down("vm1"), 0)
@@ -1303,10 +1327,53 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
 
     def test_a_filtered_container_writes_the_responder_map(self):
         """A pasta container with a trigger has a responder, and the
-        responder is handed --static whatever the config holds."""
+        responder is handed --static whatever the config holds: at least
+        the container's own names, which run under --no-hosts."""
+        self._patch("host_address", lambda: "192.0.2.7")
         self._net(rule=[rule("example.com")])
         self.mod.up(self.sub, "web")
-        self.assertEqual(self._resolve_static(), {})
+        self.assertEqual(self._resolve_static(),
+                         {"web": ["192.0.2.7"], "workload-web": ["192.0.2.7"]})
+
+    def test_a_pods_own_names_reach_the_map(self):
+        """The pod's hostname is its --name; each member's name is the
+        pod's loopback, as podman's hosts file has it."""
+        self._patch("host_address", lambda: "192.0.2.7")
+        self._patch("load_workload_config", lambda name: {
+            "network": {"rule": [rule("a")]},
+            "containers": [{"name": "app"}, {"name": "db"}]})
+        self.mod.up(self.sub, "web")
+        self.assertEqual(self._resolve_static(), {
+            "workload-web": ["192.0.2.7"],
+            "workload-web-app": ["127.0.0.1"],
+            "workload-web-db": ["127.0.0.1"]})
+
+    def test_host_ports_arm_the_hosts_address_and_name_it(self):
+        """The element is the destination the filter sees once pasta has
+        re-originated the dial; the map sends the name to pasta's address."""
+        self._patch("host_address", lambda: "192.0.2.7")
+        self._net(rule=[rule("example.com")], host_ports=[9835])
+        self.mod.up(self.sub, "web")
+        armed = [c[-1] for c in self._adds() if c[5] == NFT_SET_ALLOW4]
+        self.assertTrue(any("10001 . 192.0.2.7 . 9835" in a for a in armed),
+                        armed)
+        self.assertEqual(self._resolve_static()["host.containers.internal"],
+                         ["169.254.1.2"])
+
+    def test_without_host_ports_the_host_is_not_armed(self):
+        self._patch("host_address", lambda: "192.0.2.7")
+        self._net(rule=[rule("example.com")])
+        self.mod.up(self.sub, "web")
+        armed = " ".join(c[-1] for c in self._adds() if c[5] == NFT_SET_ALLOW4)
+        self.assertNotIn("192.0.2.7", armed)
+        self.assertNotIn("host.containers.internal", self._resolve_static())
+
+    def test_a_host_with_no_default_route_answers_own_names_with_loopback(
+            self):
+        self._patch("host_address", lambda: None)
+        self._net(rule=[rule("example.com")])
+        self.mod.up(self.sub, "web")
+        self.assertEqual(self._resolve_static()["web"], ["127.0.0.1"])
 
     def test_a_named_container_allow_entry_reaches_the_map(self):
         """From the same resolution the elements were armed from, as the
@@ -1315,11 +1382,11 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
                                 reason="forge")
         resolved = [(entry, [ipaddress.IPv4Address("192.0.2.9")])]
         sub = dataclasses.replace(self.sub, resolved=lambda allow: resolved)
+        self._patch("host_address", lambda: "192.0.2.7")
         self._net(allow=[{"host": "git.local", "port": 2222,
                           "reason": "forge"}])
         self.mod.up(sub, "web")
-        self.assertEqual(self._resolve_static(),
-                         {"git.local": ["192.0.2.9"]})
+        self.assertEqual(self._resolve_static()["git.local"], ["192.0.2.9"])
 
     def test_a_bridge_container_writes_no_responder_map(self):
         """aardvark-dns answers a bridge-mode container, so it has no
@@ -1512,15 +1579,6 @@ class TestEgressDiagnose(unittest.TestCase):
     def test_bridged_vm_is_skipped_entirely(self):
         self.assertIsNone(self.mod.vm_egress_check(self._config(bridge="br0")))
 
-    def test_drop_count_is_reported_as_shared_not_per_workload(self):
-        """One drop rule guarded on set membership serves every filtered
-        workload, so the counter aggregates them. Presenting it as this VM's
-        would misattribute a sibling's traffic."""
-        with self._nft(dropped=42):
-            _, _, msg = self.mod.vm_egress_check(self._config())
-        self.assertIn("42", msg)
-        self.assertIn("shared", msg)
-
     def test_missing_user_is_not_reported_here(self):
         """The user-exists check already says so; repeating it as an egress
         failure would give one cause two unrelated-looking symptoms."""
@@ -1535,17 +1593,29 @@ class TestEgressDiagnose(unittest.TestCase):
 
 
 class TestDropCounterParsing(unittest.TestCase):
-    def test_finds_the_counter_on_the_drop_rule(self):
+    def test_finds_the_counted_drop_by_its_comment(self):
+        """Not the first counted drop: the internal-destination drops come
+        earlier in the chain and are not the backstop."""
         doc = {"nftables": [
-            {"rule": {"expr": [{"counter": {"packets": 1, "bytes": 2}},
-                               {"accept": None}]}},
-            {"rule": {"expr": [{"counter": {"packets": 9, "bytes": 8}},
+            {"rule": {"expr": [{"counter": {"packets": 5, "bytes": 5}},
+                               {"drop": None}]}},
+            {"rule": {"comment": "backstop",
+                      "expr": [{"counter": {"packets": 9, "bytes": 8}},
                                {"drop": None}]}}]}
-        self.assertEqual(nft_drop_counter(doc), (9, 8))
+        self.assertEqual(nft_drop_counter(doc, "backstop"), (9, 8))
+        self.assertIsNone(nft_drop_counter(doc, "quic backstop"))
+
+    def test_a_uid_keyed_counted_element_is_read(self):
+        doc = {"nftables": [{"set": {"name": "wl_dropped", "elem": [
+            {"elem": {"val": 10002, "counter": {"packets": 1, "bytes": 60}}},
+            {"elem": {"val": 10001, "counter": {"packets": 7, "bytes": 420}}},
+        ]}}]}
+        self.assertEqual(nft_element_counter(doc, 10001), (7, 420))
+        self.assertIsNone(nft_element_counter(doc, 10003))
 
     def test_none_when_no_drop_rule(self):
-        self.assertIsNone(nft_drop_counter({"nftables": []}))
-        self.assertIsNone(nft_drop_counter(None))
+        self.assertIsNone(nft_drop_counter({"nftables": []}, "backstop"))
+        self.assertIsNone(nft_drop_counter(None, "backstop"))
 
     def test_set_elements_extraction(self):
         doc = {"nftables": [{"metainfo": {}}, {"set": {"elem": [1, 2]}}]}

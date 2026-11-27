@@ -50,10 +50,13 @@ from dataclasses import dataclass
 
 from container_network_config import (
     container_allow_entries,
+    container_host_port_entries,
+    host_address,
     container_uses_inspect,
 )
 from egress_policy import (
-    container_uses_resolve, ensure_policy_parent, resolve_static,
+    container_own_names, container_uses_resolve, ensure_policy_parent,
+    resolve_static,
     resolve_static_path, vm_uses_resolve,
 )
 from moatery.egress_status import clear_status
@@ -84,13 +87,15 @@ class Substrate:
     commands: Callable[[int, list, str, list], list]
     # Whether the workload has a synthesising responder, from its config.
     uses_resolve: Callable[[dict], bool]
+    # The workload's own names for the static map, by name and config.
+    own_names: Callable[[str, dict], dict]
 
 
 def workload_uid(name: str) -> int:
     return pwd.getpwnam(f"_wl-{name}").pw_uid
 
 
-def write_resolve_static(name: str, resolved) -> str:
+def write_resolve_static(name: str, resolved, own=None) -> str:
     """Write the responder's static map. Returns its path.
 
     Written HERE, next to the arming, and from the SAME `resolved` the elements
@@ -114,7 +119,7 @@ def write_resolve_static(name: str, resolved) -> str:
     ensure_policy_parent(path, pwd.getpwnam(f"_wl-{name}").pw_gid)
     tmp = f"{path}.tmp"
     with open(tmp, "w") as f:
-        json.dump(resolve_static(resolved), f, indent=2,
+        json.dump(resolve_static(resolved, own), f, indent=2,
                   sort_keys=True)
         f.write("\n")
     os.chown(tmp, 0, pwd.getpwnam(f"_wl-{name}").pw_gid)
@@ -123,13 +128,13 @@ def write_resolve_static(name: str, resolved) -> str:
     return path
 
 
-def arm_resolve(name: str, resolved) -> None:
+def arm_resolve(name: str, resolved, own=None) -> None:
     """The responder's static map, from the resolution just armed."""
     # Not tolerant: a responder with no static map fails its start, and it
     # fails it on a query the workload has already made. The responder is
     # the workload's only nameserver, so that is the whole of DNS for it --
     # better to fail the start here, where the message names this helper.
-    path = write_resolve_static(name, resolved)
+    path = write_resolve_static(name, resolved, own)
     log(f"  Wrote {path}")
     # The previous instance's query counters, for the reason
     # egress_status.clear_status gives: the RuntimeDirectory is preserved
@@ -154,6 +159,7 @@ VM = Substrate(
     resolved=vm_allow_resolved,
     commands=vm_filter_commands,
     uses_resolve=vm_uses_resolve,
+    own_names=lambda name, config: {},
 )
 
 CONTAINER = Substrate(
@@ -161,10 +167,14 @@ CONTAINER = Substrate(
     exempt=lambda net: False,
     unfiltered=lambda config, net: (
         None if container_uses_inspect(config) else "no [network] trigger"),
-    allow_entries=container_allow_entries,
+    allow_entries=lambda net: (container_allow_entries(net)
+                               + container_host_port_entries(
+                                   net, host_address())),
     resolved=container_allow_resolved,
     commands=container_filter_commands,
     uses_resolve=container_uses_resolve,
+    own_names=lambda name, config: container_own_names(
+        name, config, host_address()),
 )
 
 
@@ -198,7 +208,7 @@ def up(sub: Substrate, name: str) -> int:
         f"{'y' if len(allow) == 1 else 'ies'}")
 
     if sub.uses_resolve(config):
-        arm_resolve(name, resolved)
+        arm_resolve(name, resolved, sub.own_names(name, config))
     return 0
 
 

@@ -121,10 +121,11 @@ connections already accepted.
 
 Everything else the workload sends is dropped: a database on 5432, an SMTP
 relay, an NTP server, git over SSH. Each needs an `allow` entry of its own.
-The drop is counted on one counter shared by every filtered workload on the
-host, so the symptom is a timeout with nothing naming it as a policy
-decision. Work out what the workload needs before you filter it, not from
-the failures afterwards.
+Inside the workload the symptom is a timeout, with nothing naming it as a
+policy decision. On the host, `diagnose` names it: each drop is counted
+against the workload, and each attempt of a refused connection, every
+retransmission included, is logged with the destination (see "Is it in force"). Still, work out what the
+workload needs before you filter it, not from the failures afterwards.
 
 `mode = "host"` cannot be combined with a trigger in a `single` or `pod`
 workload, and the workload will not enable until one of the two goes. A
@@ -367,6 +368,32 @@ address = "192.0.2.53"
 port    = 53
 reason  = "the LAN resolver; bridge-mode DNS goes to it directly"
 ```
+
+Such a container has no hosts file of podman's: it is created with
+`--no-hosts`, and keeps only the image's own, which normally lists
+`localhost` alone. Otherwise podman would copy the host's `/etc/hosts` into
+it and add `host.containers.internal`, `host.docker.internal` and the
+container's own names, and those lookups would be answered there without the
+responder seeing them. The responder answers the container's own names as
+podman would have: the hostname with the address pasta gives the container,
+the host's own, and in a pod each member's name with `127.0.0.1`. Every other
+name is answered as above, `host.containers.internal` included, so a
+filtered container does not reach the host by that name unless you say so.
+
+To let it, list the host ports it may dial:
+
+```toml
+[network]
+host_ports = [9835, 4317]
+```
+
+The responder then answers `host.containers.internal` and
+`host.docker.internal` with pasta's address for the host, and the filter
+admits the workload to the host's own address on those ports and no others.
+The address is read when the filter is armed, at every start; a host whose
+address changes needs the workload restarted. `validate` refuses
+`host_ports` on a container that is not filtered, or not on pasta in
+`single` or `pod` mode: an unfiltered container reaches the host already.
 
 In bridge mode the content of DNS queries is not controlled, so DNS stays a
 channel in both directions wherever the container can reach a resolver. If
@@ -1013,15 +1040,28 @@ a port it does not serve; `allow` names that now resolve elsewhere than what
 is armed; and a running packet capture. For a VM it prints the management
 address and capture group derived from the uid.
 
-The drop counter it prints is shared by every filtered workload on the host,
-and `diagnose` says so.
+Its `egress_drops` line counts what the filter dropped for this workload
+since it last started, QUIC apart, and lists the destinations it was refused
+most, from the kernel log, each with the `allow` entry that would admit it.
+A destination that is the host itself, or a lookup of
+`host.containers.internal`, is pointed at `host_ports` instead. The log is
+rate-limited across the host, so a burst may be counted and not listed:
+
+```bash
+journalctl -k --grep 'wl-drop '
+```
+
+Each line carries `UID=`, the workload's uid. A filtered uid with no count of
+its own still has its traffic dropped, on a shared rule; `diagnose` fails the
+workload whose count is missing, and reports anything on the shared rule as a
+fault in some workload's arming.
 
 ### The counters: `doctor` and Prometheus
 
 `sudo workloadctl doctor <name>` adds an **Egress (inspected)** section for a
 filtered workload: connections by disposition, refusals by reason, the
-certificate figures, the brokered requests, and the DNS responder's answers
-where there is one. They are evidence, never a verdict. A workload being
+certificate figures, the brokered requests, the DNS responder's answers
+where there is one, and the filter's own drop count. They are evidence, never a verdict. A workload being
 refused is the filter working, so none of them count as a problem; the
 inspector's real faults arrive through the checks.
 
@@ -1032,7 +1072,9 @@ begin `workload_vm_inspect_` and `workload_vm_resolve_`; for instance
 `workload_vm_inspect_drop_events_total{reason="..."}`,
 `workload_vm_inspect_record_failures_total` (non-zero means the `egress`
 record is incomplete) and `workload_vm_resolve_unlisted_total`. The full list,
-with help text, is the `FIGURES` table in `lib/inspect_figures.py`.
+with help text, is the `FIGURES` table in `lib/inspect_figures.py`. The
+filter's drop counts are not among them: they live in the host's nftables,
+which the exporter's private network namespace cannot read.
 
 ## Capturing packets
 

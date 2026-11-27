@@ -180,10 +180,30 @@ EXPECTED = {
         "attribution split immediately ahead of the default deny, so it "
         "covers exactly what that rule already covered: the whole uid."),
 
+    'udp dport 443 drop comment "quic backstop"': (
+        {"skuid-set"},
+        "The HTTP/3 drop for a filtered uid with no @wl_quic element: a "
+        "wiring fault, counted where `diagnose` can find it by comment."),
+
+    'ct state new limit rate 20/second burst 40 packets log prefix '
+    '"wl-drop " level info flags skuid': (
+        {"skuid-set"},
+        "Logs, and decides nothing: the first packet of a connection the "
+        "default deny is about to drop, with its uid, so `diagnose` can name "
+        "the destination. Bare membership: the guest's and the inspector's "
+        "drops alike."),
+
     "drop": (
         {"skuid-set"},
-        "The default deny. Set-guarded, so a workload not in @wl_filtered "
-        "never reaches it and an unarmed host has an inert table."),
+        "The default deny, on the uid's own counted @wl_dropped element. "
+        "Set-guarded, so a workload not armed never reaches it and an "
+        "unarmed host has an inert table."),
+
+    'drop comment "backstop"': (
+        {"skuid-set"},
+        "The default deny for a filtered uid with no @wl_dropped element: "
+        "still dropped, and counted on the one rule `diagnose` reads as a "
+        "wiring fault."),
 }
 
 def _rules(chain):

@@ -309,7 +309,7 @@ CT_MARK_UID_MASK = 0x3FFFFFFF
 #     terminating `accept`/`drop` for every filtered uid. A log rule appended
 #     there is unreachable for exactly the workloads this feature exists to
 #     observe. Verified on nftables 1.1.6: the rule lands at the bottom, below
-#     `meta skuid @wl_filtered counter drop`, and never counts a packet.
+#     the default deny, and never counts a packet.
 #   - the skeleton carries `flush chain ... output` so it can be re-applied
 #     idempotently, so every VM start — and every other workload's capture —
 #     silently deleted an in-flight capture's rule. Set elements survive a

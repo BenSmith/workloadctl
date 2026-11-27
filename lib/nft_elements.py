@@ -32,7 +32,8 @@ from nft_constants import (both_families, split_by_family, NFT_BIN,
                            NFT_PAIR_INSPECT_SELF, NFT_PAIR_INTERNAL_OK,
                            NFT_REDIRECT_TABLE, NFT_SET_ALLOW4, NFT_SET_ALLOW6,
                            NFT_SET_EGRESS_CG,
-                           NFT_SET_FILTERED, NFT_SET_INSPECT_CG, NFT_TABLE)
+                           NFT_SET_DROPPED, NFT_SET_FILTERED,
+                           NFT_SET_INSPECT_CG, NFT_SET_QUIC, NFT_TABLE)
 from config_parser import SOCKET_DIR
 from container_network_config import container_allow_resolve
 from nft_constants import INTERNAL_PREFIXES4, INTERNAL_PREFIXES6, SIDECAR_SLICE
@@ -79,8 +80,13 @@ def vm_filter_elements(uid: int, allow: list[str],
                 where = f"{entry.host!r} resolves there — " if entry.host else ""
                 raise ValueError(f"[vm.network].allow: {where}{reserved}")
             allowed.append((addr, f"{uid} . {addr} . {entry.port}"))
-    return {NFT_SET_FILTERED: [str(uid)],
-            **split_by_family(NFT_PAIR_ALLOW, allowed)}
+    return {**_membership(uid), **split_by_family(NFT_PAIR_ALLOW, allowed)}
+
+
+def _membership(uid: int) -> dict[str, list[str]]:
+    """A filtered uid's elements in the sets keyed on the uid alone."""
+    return {s: [str(uid)] for s in (NFT_SET_FILTERED, NFT_SET_DROPPED,
+                                    NFT_SET_QUIC)}
 
 
 RESOLVE_STATUS_FILE = "resolve-status.json"
@@ -124,7 +130,7 @@ def container_filter_elements(uid: int, allow: list, resolved=None) -> dict:
     """
     if resolved is None:
         resolved = container_allow_resolved(allow)
-    elements: dict[str, list[str]] = {NFT_SET_FILTERED: [str(uid)]}
+    elements: dict[str, list[str]] = _membership(uid)
     v4: list[str] = []
     v6: list[str] = []
     for entry, addresses in resolved:

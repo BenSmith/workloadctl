@@ -22,6 +22,7 @@ import subprocess
 import bundle_store
 from diagnose_ca_trust import _ca_trust_facts, ca_trust_anchor_check
 from config_parser import SOCKET_DIR, workload_root_dir
+from diagnose_drops import egress_drops_check
 from diagnose_egress import (
     allow_drift_check, capture_check, container_resolver_check,
     vm_egress_check, vm_network_check,
@@ -802,6 +803,12 @@ def _egress_plane_checks(config, _check):
     drift_result = allow_drift_check(config)
     if drift_result:
         _check(*drift_result)
+
+    # Both substrates: the counted elements and the drop log are keyed on
+    # the uid, whatever produced the socket.
+    drops_result = egress_drops_check(config)
+    if drops_result:
+        _check(*drops_result)
 
     # Not gated on is_vm: the host-side vantage works on every substrate,
     # because `meta skuid` does not care what produced the socket.

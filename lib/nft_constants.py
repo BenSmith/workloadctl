@@ -34,12 +34,20 @@ NFT_SKELETON = "/usr/share/workloadctl/workload-filter.nft"
 NFT_SET_FILTERED = "wl_filtered"
 NFT_SET_ALLOW4 = "wl_allow4"
 NFT_SET_ALLOW6 = "wl_allow6"
+# Counted, one element per filtered uid: its default-deny and QUIC drops.
+NFT_SET_DROPPED = "wl_dropped"
+NFT_SET_QUIC = "wl_quic"
+# The comments on the shared rules that catch a filtered uid with no element
+# in the two sets above.
+NFT_BACKSTOP = "backstop"
+NFT_QUIC_BACKSTOP = "quic backstop"
 
 # The sets a workload's own filter helper arms and purges. Not every set in the
 # table: the interval sets are the skeleton's and the inspect sets are armed by
 # the redirect's installer, so a helper that walked all of them would delete
 # state it does not own.
-NFT_SETS = (NFT_SET_FILTERED, NFT_SET_ALLOW4, NFT_SET_ALLOW6)
+NFT_SETS = (NFT_SET_FILTERED, NFT_SET_DROPPED, NFT_SET_QUIC, NFT_SET_ALLOW4,
+            NFT_SET_ALLOW6)
 
 # --- One object, two families ---
 #

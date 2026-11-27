@@ -26,7 +26,7 @@ from nft_elements import (filter_delete_command, internal_ok_delete_commands,
                 internal_ok_list_commands, internal_ok_uid_elements)
 from broker_config import (inspect_link_address_commands,
                            inspect_link_delete_commands)
-from netfilter_state import owned_elements
+from netfilter_state import owned_elements, unwrap_counted_elements
 
 
 def nft_json(*args, timeout: int = 10):
@@ -101,7 +101,8 @@ def purge_uid_elements(uid: int) -> int:
             payload = json.loads(listed.stdout)
         except ValueError:
             continue
-        owned = owned_elements(uid, set_elements(payload))
+        owned = owned_elements(
+            uid, unwrap_counted_elements(set_elements(payload)))
         if not owned:
             continue
         result = run(filter_delete_command(set_name, owned))

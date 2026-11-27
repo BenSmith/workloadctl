@@ -402,6 +402,15 @@
 # Refused: any character but letters, digits and ":.[]-/".
 # ports = ["8080:80", "127.0.0.1:9000:9000"]
 
+# Host ports a filtered container may dial, by host.containers.internal: the
+# responder answers that name with pasta's address for the host, and the
+# filter admits the host's own address on these ports alone.
+# Type: array of integers, 1-65535. Default: [].
+# Refused: on a container that is not filtered, or not on pasta in single or
+# pod mode; a port listed twice.
+# See: 06-networking.md "DNS under filtering"
+# host_ports = [9835]
+
 # --- Egress filtering ------------------------------------------------------
 # Off until a workload has any [[network.rule]], any [[network.allow]] or a
 # `default`. Any one of them turns it on, and then everything the workload

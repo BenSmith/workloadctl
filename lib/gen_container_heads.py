@@ -184,6 +184,9 @@ def generate_pod_service(workload, user_name, uid, cdi=False):
     pod_args = [f"--name=workload-{name}",
                 f"--network={container_network_mode_arg(workload, uid)}",
                 "--share-parent=false"]
+    # The members share the pod's hosts file; see _network_args.
+    if container_uses_resolve(workload):
+        pod_args.append("--no-hosts")
     if network_mode not in ("host", "none"):
         for port in network_config.get("ports", []):
             pod_args.append(f"--publish {port}")

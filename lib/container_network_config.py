@@ -83,6 +83,45 @@ def container_allow_entries(net: dict) -> list[ContainerAllowEntry]:
     return entries
 
 
+# pasta's --map-guest-addr under rootless podman (its libnetwork's
+# pasta_linux.go): a dial to it leaves the host as the workload's uid, to the
+# host's own address.
+HOST_GUEST_ADDR = "169.254.1.2"
+HOST_NAMES = ("host.containers.internal", "host.docker.internal")
+
+
+def host_address() -> str | None:
+    """The source address of the host's IPv4 default route, which pasta
+    copies into the container. A UDP connect() picks it and sends nothing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def container_host_ports(net: dict) -> list[int]:
+    """`[network].host_ports`, the host ports a filtered container may dial
+    through HOST_GUEST_ADDR. Shape-tolerant; validation refuses the rest."""
+    raw = net.get("host_ports", []) if isinstance(net, dict) else []
+    if not isinstance(raw, list):
+        return []
+    return [p for p in raw if isinstance(p, int) and not isinstance(p, bool)
+            and 0 < p < 65536]
+
+
+def container_host_port_entries(net: dict,
+                                host: str | None) -> list[ContainerAllowEntry]:
+    """An allow entry per `host_ports` port, to the host's own address: the
+    destination the filter sees once pasta has re-originated the dial."""
+    if host is None:
+        return []
+    return [ContainerAllowEntry(host=None, address=host, port=p,
+                                reason="host_ports")
+            for p in container_host_ports(net)]
+
+
 def container_runs_on_host_network(config: dict) -> bool:
     """Whether this workload's containers really share the host netns.
 
@@ -187,8 +226,7 @@ def container_allow_resolve(entry: ContainerAllowEntry) -> list:
     host entry is resolved here, once, at arm time. Not tolerant: an
     unresolvable name must arm nothing, and arming nothing silently is worse
     than failing loudly -- the workload then meets the default deny on that
-    destination and hangs, with the drop landing on a host-wide counter that
-    names neither it nor the entry.
+    destination and hangs, with nothing inside it naming the entry.
 
     "No default-deny for containers" is about the UNTRIGGERED case, and
     reading it as "a container is never default-denied" is a mistake. A

@@ -36,6 +36,13 @@ add table inet workload_filter
 # one set serves both the mark and the drop.
 add set inet workload_filter wl_filtered { typeof meta skuid ; }
 
+# The default deny's and the QUIC drop's per-workload counts: one counted
+# element per filtered uid, armed and purged with its wl_filtered element.
+# wl_filtered itself cannot carry the counter, since the mark, reply and log
+# rules look it up too and would add to every count.
+add set inet workload_filter wl_dropped { typeof meta skuid ; counter ; }
+add set inet workload_filter wl_quic    { typeof meta skuid ; counter ; }
+
 # Allowlists. In the inet family `ip daddr` matches v4 only and `ip6 daddr` v6
 # only, so an allowlist spanning both families needs one set per family.
 # Neither accept rule can fire on the other family's traffic and no explicit
@@ -410,19 +417,28 @@ add rule inet workload_filter output socket cgroupv2 level 2 @wl_egress_cg count
 # happy-eyeballs timer — presents as "some sites are slow for no reason
 # anyone can find", and this counter is the difference between finding that
 # in a minute and never finding it.
-add rule inet workload_filter output meta skuid @wl_filtered udp dport 443 counter drop
-
-
-# Set-guarded: a workload not in wl_filtered never reaches this rule.
 #
-# The counter is HOST-WIDE, not per-workload. One rule guarded on set membership
-# serves every filtered VM, so they all accumulate on the same number. Getting
-# per-workload counts would take a rule or a named counter per uid, which is
-# exactly the machinery a single set-guarded rule was chosen to avoid — so
-# `diagnose` reports the figure and says it is shared, because attributing a
-# sibling's dropped traffic to the workload being diagnosed would send an
-# operator after the wrong VM.
-add rule inet workload_filter output meta skuid @wl_filtered counter drop
+# The port is matched before the lookup, so the element counts QUIC alone.
+# The rule after it is the backstop: a filtered uid with no wl_quic element
+# is a wiring fault, and `diagnose` reads the comment to find it.
+add rule inet workload_filter output udp dport 443 meta skuid @wl_quic drop
+add rule inet workload_filter output meta skuid @wl_filtered udp dport 443 counter drop comment "quic backstop"
+
+
+# The default deny. Set-guarded: a workload not in wl_filtered never reaches
+# these rules.
+#
+# The first line logs the packet to the kernel log, with its uid, for
+# `diagnose` to name the destination. A dropped SYN never enters conntrack, so
+# each retransmission is new again: one connect logs once per attempt. The
+# limit is host-wide; a burst past it is still dropped and counted, only not
+# logged.
+# The second is the drop, counted on the workload's own wl_dropped element.
+# The third is the backstop: a filtered uid with no wl_dropped element is a
+# wiring fault, and `diagnose` reads the comment to find it.
+add rule inet workload_filter output meta skuid @wl_filtered ct state new limit rate 20/second burst 40 packets log prefix "wl-drop " level info flags skuid
+add rule inet workload_filter output meta skuid @wl_dropped drop
+add rule inet workload_filter output meta skuid @wl_filtered counter drop comment "backstop"
 
 # --- The input half of the inspector's listener ranges ---
 #

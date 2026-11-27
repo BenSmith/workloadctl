@@ -18,7 +18,7 @@ from egress_policy import container_uses_resolve
 from diagnose_inspect import _uses_inspect
 from diagnose_probe import PROBE
 from netfilter_state import (
-    CONNTRACK_PRESSURE, conntrack_occupancy, nft_drop_counter,
+    CONNTRACK_PRESSURE, conntrack_occupancy,
     nft_set_elements, owned_elements,
 )
 from nft import nft_json
@@ -139,14 +139,8 @@ def vm_egress_check(config) -> tuple[str, bool, str] | None:
         if payload:
             allowed += owned_elements(uid, nft_set_elements(payload))
 
-    # The drop counter is shared: one rule guarded on set membership serves
-    # every filtered workload, so this is a host-wide total and saying
-    # otherwise would misattribute a sibling's dropped traffic.
-    dropped = nft_drop_counter(nft_json("list", "chain", *table, "output"))
+    # What the filter dropped is egress_drops_check's line.
     tail = ""
-    if dropped is not None:
-        tail = (f"; {dropped[0]} packets dropped across all filtered VMs "
-                f"(the counter is shared, not per-workload)")
 
     # Conntrack occupancy, also host-wide. The guard rules distinguish a reply
     # from a fresh connection by conntrack state alone, so an exhausted table

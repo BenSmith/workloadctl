@@ -342,6 +342,71 @@ def set_elements(table, name):
     return None
 
 
+REFUSED = ("203.0.113.9", 5432)   # TEST-NET-3: no allow names it
+
+
+def counted(name):
+    """{uid: packets} on a counted, uid-keyed set of workload_filter."""
+    out = {}
+    for e in set_elements("workload_filter", name) or []:
+        inner = e.get("elem") if isinstance(e, dict) else None
+        if isinstance(inner, dict) and isinstance(inner.get("val"), int):
+            out[inner["val"]] = (inner.get("counter") or {}).get("packets", 0)
+    return out
+
+
+def backstop():
+    total = 0
+    for obj in ruleset():
+        rule = obj.get("rule") or {}
+        if rule.get("table") == "workload_filter" and \
+                rule.get("comment") in ("backstop", "quic backstop"):
+            for e in rule.get("expr", []):
+                if isinstance(e, dict) and "counter" in e:
+                    total += e["counter"].get("packets", 0)
+    return total
+
+
+def vm_drops():
+    """is a VM's refused dial counted on its own element, logged with its
+    uid, and named by `diagnose`, as a container's is? passt re-originates
+    the guest's connection as the workload uid, so the same rules see it."""
+    say("== drops, per workload ==")
+    plain, other = "wlri-plain", "wlri-hosts"
+    uid, sibling = uid_of(plain), uid_of(other)
+    before, held = counted("wl_dropped"), backstop()
+    record(f"{plain}: premise -- its own counted element is armed",
+           uid in before and sibling in before, f"armed {sorted(before)}")
+    since = time.time()
+    addr, port = REFUSED
+    r = guest(plain, f"timeout 6 bash -c '</dev/tcp/{addr}/{port}'; "
+                     f"echo rc=$?", timeout=40)
+    after = counted("wl_dropped")
+    grew = after.get(uid, 0) - before.get(uid, 0)
+    record(f"{plain}: the refused dial is counted on its own element",
+           "rc=0" not in r.stdout and grew > 0,
+           f"{parse_probe(r)}; +{grew} on uid {uid}")
+    record(f"{plain}: not on {other}'s element nor the backstop",
+           after.get(sibling, 0) == before.get(sibling, 0)
+           and backstop() == held,
+           f"{other} {before.get(sibling)} -> {after.get(sibling)}; "
+           f"backstop {held} -> {backstop()}")
+    time.sleep(1)
+    log = run(["journalctl", "-k", "-o", "short-unix", "--no-pager", "-q",
+               "--since", f"@{int(since)}", "--grep", "wl-drop"],
+              check=False).stdout.splitlines()
+    mine = [ln for ln in log if f"DST={addr} " in ln and f"DPT={port} " in ln]
+    record(f"{plain}: the kernel log names its uid, address and port",
+           bool(mine) and all(f"UID={uid} " in ln for ln in mine),
+           f"{len(mine)} line(s)")
+    d = run(["workloadctl", "diagnose", plain], check=False, timeout=120)
+    text = " ".join((d.stdout + d.stderr).split())
+    record(f"{plain}: diagnose names the destination and its allow entry",
+           f"tcp {addr}:{port}" in text
+           and f'[[vm.network.allow]] address = "{addr}", port = {port}'
+           in text, text[text.find("dropped"):][:140])
+
+
 def guards():
     """Is the posture under test actually in force?"""
     say("== guards ==")
@@ -1115,6 +1180,7 @@ def main():
         guards()
         mark = audit_mark()
         probes()
+        vm_drops()
         # After the probes, so there is traffic to have recorded, and before
         # the restart, which is where the counters (and only the counters) are
         # cleared -- the record file deliberately outlives a restart, which is

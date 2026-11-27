@@ -140,6 +140,11 @@ class TestASingleContainer(_Generated):
         self.assertIn('--network="pasta:--dns-host,127.130.',
                       self.unit(".service"))
 
+    def test_the_container_has_no_hosts_file(self):
+        """podman's file would answer host.containers.internal and the
+        container's own names without asking the responder."""
+        self.assertIn("--no-hosts", self.unit(".service"))
+
     def test_the_container_requires_and_follows_the_socket(self):
         """Before= on the socket orders it; only this starts it."""
         self.assertIn("Requires=workload-rs-resolve.socket",
@@ -197,6 +202,11 @@ class TestAPod(_Generated):
                       self.unit("-pod.service"))
         self.assertNotIn("--dns-host", self.unit("-web.service"))
 
+    def test_the_pod_has_no_hosts_file(self):
+        """The members share the pod's."""
+        self.assertIn("--no-hosts", self.unit("-pod.service"))
+        self.assertNotIn("--no-hosts", self.unit("-web.service"))
+
     def test_the_head_unit_requires_and_follows_the_socket(self):
         """The head unit is the one ordered before every member; the
         umbrella is After= them."""
@@ -233,6 +243,9 @@ class TestABridge(_Generated):
             (self.services / "workload-rb-resolve.socket").exists())
         self.assertNotIn("--dns-host", self.unit("-net.service"))
         self.assertNotIn("resolve.socket", self.unit("-net.service"))
+        for unit in self.services.glob("workload-rb*"):
+            with self.subTest(unit=unit.name):
+                self.assertNotIn("--no-hosts", unit.read_text())
 
 
 class TestAnUnfilteredContainer(_Generated):
@@ -250,6 +263,7 @@ class TestAnUnfilteredContainer(_Generated):
             (self.services / "workload-ru-resolve.socket").exists())
         self.assertIn('--network="pasta" ', self.unit(".service"))
         self.assertNotIn("resolve.socket", self.unit(".service"))
+        self.assertNotIn("--no-hosts", self.unit(".service"))
 
 
 class TestTheDiagnoseLine(unittest.TestCase):

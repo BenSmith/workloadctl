@@ -798,7 +798,8 @@ it runs in, which it shares with the others there.
 
 `[network]` and `[vm.network]` decide what a workload can reach. A filtered
 workload reaches only the names and addresses its policy lists, and none of
-the host's own addresses. A pasta container reaches none of the services
+the host's own addresses but a filtered container's `host_ports`. A pasta
+container reaches none of the services
 listening only on the host's loopback. A VM reaches neither the host's
 loopback nor its main address. [Networking](06-networking.md) covers the
 stances and how to write a policy.

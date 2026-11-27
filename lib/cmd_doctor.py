@@ -340,6 +340,12 @@ def cmd_doctor(args, manager):
             for line in figure_lines(egress["figures"],
                                      egress["drop_reasons"]):
                 print(line)
+        # The filter's own count, diagnose's reading of it rather than a
+        # second one.
+        drops = next((c for c in checks if c.get("check") == "egress_drops"
+                      and c["passed"]), None)
+        if drops is not None:
+            print(f"  · {drops['message']}")
         print("  (evidence, not a verdict — the inspector's faults are in "
               "Setup checks)")
 
