@@ -1755,24 +1755,19 @@ def check_reporting():
     try:
         write_config(probe, toml_for(Arm(probe, 2)))
         p = cli("rules", probe, "--json")
-        modes, origin, ok = None, None, False
+        mode, origin, ok = None, None, False
         if p.returncode == 0:
             try:
                 doc = json.loads(p.stdout)
                 origin = doc.get("origin")
-                # The FIELD, not a substring of the blob. Each literal view
-                # carries a `tls_treatment` sentence that quotes a mode name in
-                # prose, so a `'"inspect"' in blob` test reads the explanation
-                # rather than the value and would go red on a correct document
-                # that merely mentions the other mode.
-                modes = sorted({v.get("tls") for v in doc.get("literals", [])})
-                ok = origin == "config" and modes == ["splice"]
+                mode = doc.get("tls")
+                ok = origin == "config" and mode == "splice"
             except (json.JSONDecodeError, AttributeError):
-                modes = "not JSON"
+                mode = "not JSON"
         record("`rules` renders an unstarted container with the CONTAINER "
                "renderer", ok,
-               f"origin={origin!r} tls={modes!r} "
-               f"(want 'config'/['splice']; the VM default is 'inspect')")
+               f"origin={origin!r} tls={mode!r} "
+               f"(want 'config'/'splice'; the VM default is 'inspect')")
     finally:
         # Config-only: nothing was enabled, so there is no unit, no user and
         # no /var to purge -- removing the directory is the whole cleanup, and
@@ -2981,8 +2976,19 @@ def unseal_credential():
          "--force"], check=False, timeout=120)
 
 
-def dial_broker(addr, host, as_uid=None, as_gid=None, path="/v1/models"):
-    """One dial at a broker instance from the host, optionally as another uid.
+def credential_id(unit, host):
+    """The id a broker unit holds for `host`, off its loaded `--host`. The
+    inspector sends it as `Moat-Credential` and records it as the credential."""
+    loaded = _show(unit, "ExecStart") or ""
+    found = re.search(rf"--host {re.escape(host)}=(\S+)", loaded)
+    return found.group(1) if found else None
+
+
+def dial_broker(addr, host, as_uid=None, as_gid=None, path="/v1/models",
+                named=None):
+    """One dial at a broker instance from the host, optionally as another uid,
+    naming the credential `named` as the inspector would; the broker refuses a
+    request that names none.
 
     Returns (http_code, body).
     """
@@ -2991,7 +2997,8 @@ def dial_broker(addr, host, as_uid=None, as_gid=None, path="/v1/models"):
         argv = ["setpriv", f"--reuid={as_uid}", f"--regid={as_gid}",
                 "--clear-groups"]
     argv += ["curl", "-sS", "-m", "20", "-w", "\nHTTP:%{http_code}",
-             "-H", f"Host: {host}", f"http://{addr}:{BROKER_PORT}{path}"]
+             "-H", f"Host: {host}", "-H", f"Moat-Credential: {named}",
+             f"http://{addr}:{BROKER_PORT}{path}"]
     p = run(argv, check=False, timeout=60)
     out = (p.stdout or "") + (p.stderr or "")
     code = ""
@@ -3084,6 +3091,7 @@ def check_broker_invariants():
         return
     addr = broker_v4(uid)
     unit = f"workload-{CRED_WL}-broker.service"
+    named = credential_id(unit, PROVIDER)
 
     # --- the unit exists and is running -------------------------------------
     active = _show(unit, "ActiveState")
@@ -3098,7 +3106,7 @@ def check_broker_invariants():
     # dials with. A 200 carrying the sealed secret is the only thing that makes
     # the three refusals attributable.
     gid = uid
-    code, body = dial_broker(addr, PROVIDER, uid, gid)
+    code, body = dial_broker(addr, PROVIDER, uid, gid, named=named)
     record("the workload's own uid is served, and the secret is attached",
            code == "200" and CRED_SECRET in body,
            f"http={code} body={body[:140]!r}")
@@ -3109,7 +3117,7 @@ def check_broker_invariants():
         skip("another workload's uid is refused", f"no uid for {OPEN}")
     else:
         cursor = journal_cursor(unit)
-        code, body = dial_broker(addr, PROVIDER, other_uid, other_uid)
+        code, body = dial_broker(addr, PROVIDER, other_uid, other_uid, named=named)
         denied = logged_since(
             unit, cursor, f"deny reason=unidentified caller=uid:{other_uid}")
         record("another workload's uid gets nothing, and is refused for being "
@@ -3128,7 +3136,7 @@ def check_broker_invariants():
     # is also the only evidence that the refusals above came from the broker's
     # own check rather than from a packet filter in front of it.
     cursor = journal_cursor(unit)
-    code, body = dial_broker(addr, PROVIDER, None, None)
+    code, body = dial_broker(addr, PROVIDER, None, None, named=named)
     denied = logged_since(unit, cursor,
                           "deny reason=unidentified caller=uid:0")
     record("root is refused at the same address and Host",
@@ -3276,9 +3284,10 @@ def check_broker_invariants():
                f"no /v1/models row for {PROVIDER} in "
                f"{[ (r.get('host'), r.get('path')) for r in egress_records(CRED_WL) ][-4:]}")
     else:
+        want = credential_id(f"workload-{CRED_WL}-broker.service", PROVIDER)
         record("the record names the credential that rode along",
-               rec.get("credential") == CRED_NAME,
-               f"credential={rec.get('credential')!r}")
+               want is not None and rec.get("credential") == want,
+               f"credential={rec.get('credential')!r} (want {want!r})")
         record("the record's upstream is the workload's OWN broker",
                str(rec.get("upstream", "")).startswith(addr),
                f"upstream={rec.get('upstream')!r} (want {addr}:{BROKER_PORT}) "

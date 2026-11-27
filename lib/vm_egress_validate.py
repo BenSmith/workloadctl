@@ -266,6 +266,9 @@ def validate_egress(net: dict) -> list[str]:
             named.append(".rule")
         if internal_hosts:
             named.append(".internal")
+        default = net.get("default")
+        if isinstance(default, dict) and default.get("action") == "allow":
+            named.append("an allow .default")
         if any(e.host for e in allow_entries):
             # An `allow` entry written by name is in the same position: its
             # answer comes from the static map the responder serves, and

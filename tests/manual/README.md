@@ -82,9 +82,9 @@ and from the host as each workload's own uid.
 sudo python3 tests/manual/broker_rig.py
 ```
 
-**Four claims, on two workloads.** The arms differ in exactly one line — which
-credential they name — so a difference in what comes back has one available
-explanation.
+**Five claims, on two workloads.** The arms differ in which credential they name
+and in arm b's `default`, which only claim 5's requests reach, so a
+difference in a keyed response has one available explanation.
 
 1. A guest reaches a credential-backed host holding a placeholder and never the
    key. Asserted from both ends: the stub reports which `Authorization` arrived,
@@ -96,6 +96,7 @@ explanation.
    is", given that the address is derivable by anyone who reads the source.
 4. Two workloads get different credentials from two instances. Only this one
    needs the second workload.
+5. A request no keyed rule decides goes through the broker keyless (below).
 
 **Claim 2 is probed from the host as the workload's uid, not from the guest, and
 that is not a shortcut.** A guest cannot construct the request: the inspector
@@ -104,7 +105,10 @@ validation refuses a wildcard on such an entry, so every `Host` that can reach a
 broker *through a guest* is one the generated config named. The refusal is real
 all the same — it is what stands between a compromised inspector and a key
 attached to a destination of its choosing — so it is probed where it can be
-reached from. Three controls make it mean what it says: the same dial with the
+reached from. Each dial sends the `Moat-Credential` the inspector would (the
+broker's id for the provider, read off its loaded `--host`), since a request
+naming none is refused even for a known `Host`. Three controls make it mean
+what it says: the same dial with the
 `Host` the config *does* name must return the credential (or the 403 proves only
 that nothing was listening), the same dial as **root** must be refused *for its
 caller* (or the 403 is consistent with a broker that has stopped checking who is
@@ -141,6 +145,13 @@ is, and the rig leaves no trust anchor behind on a machine it borrowed. Nothing
 about the path under test is weakened — the drop-in adds one environment
 variable and changes no directive.
 
+**Requests the keyed rules don't decide.** Arm a has a keyless allow rule
+for the provider under the block default; arm b has `default = allow`. Each
+request carries the guest's placeholder, and must reach the stub through the
+broker with no key and no placeholder, with a record naming the broker as
+`upstream` and no `credential`. A block rule on arm b answers 403 under its
+allow default, and its record carries `rule=`.
+
 **The guard rows read the manager's parsed `ExecStart=`, not a file.** The
 broker takes everything as flags on the generated unit: there is no config
 file, no `ExecStartPre` and no runtime directory. Four rows on `systemctl show
@@ -152,13 +163,13 @@ absent.
 
 **It also reads two things no probe can show.** The inspector's own record:
 `upstream` is honestly the broker's loopback address on a brokered request and
-`credential` names the material that rode along, which is what makes a loopback
+`credential` names the material that rode along by the broker's id for it, which is what makes a loopback
 upstream legible rather than alarming. And the audit log, because a denial on
 the inspector's dial to the broker's port is silent by construction: the
 connect fails, the listener counts a dead broker, and the guest gets a 502
 naming the broker, which is exactly what a genuinely dead broker produces. The
 same presentation comes from the broker's address, `127.129.x.y`, falling
-inside `wl_internal4` without its exemption. A green run of the four claims
+inside `wl_internal4` without its exemption. A green run of the claims
 does not establish that the grant is present, only that nothing needed it yet.
 
 ## self_dial_rig.py — does the wrong-port counter count, and does `diagnose` say so?
@@ -541,7 +552,7 @@ rigs' question, against a stub origin built to answer it.
 **The unlisted probe uses `--resolve`, not DNS.** The synthesising resolver
 answers only for names the lists carry, so an unlisted name never resolves and
 never becomes a connection — the drop would be the *resolver's*, and the
-inspector's `not allowlisted` counter would stay at zero. Every egress port is
+inspector's `blocked` count would stay at zero. Every egress port is
 redirected, so any address reaches the listener and the SNI decides.
 
 ### Reading a failure

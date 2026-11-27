@@ -542,7 +542,8 @@ def exporter_checks(doctor_figs):
     # different claim — it needs both to have opened the same file, through
     # their own code paths, and come back with the same numbers.
     disagreements = []
-    for key, metric in (("terminated", "workload_vm_inspect_terminated_total"),
+    for key, metric in (("allowed", "workload_vm_inspect_allowed_total"),
+                        ("terminated", "workload_vm_inspect_terminated_total"),
                         ("blocked", "workload_vm_inspect_blocked_total"),
                         ("spliced", "workload_vm_inspect_spliced_total"),
                         ("mints", "workload_vm_inspect_mints_total"),
@@ -566,7 +567,38 @@ def exporter_checks(doctor_figs):
     record("the comparison had figures to compare",
            len([k for k in ("terminated", "blocked", "mints")
                 if k in doctor_figs]) >= 2,
-           f"compared {sorted(set(doctor_figs) & {'terminated', 'blocked', 'spliced', 'mints', 'record_failures'})}")
+           f"compared {sorted(set(doctor_figs) & {'allowed', 'terminated', 'blocked', 'spliced', 'mints', 'record_failures'})}")
+
+
+AUDIT_LOG = Path("/var/log/audit/audit.log")
+# The inspector and the responder. A denial on either is silent here: the
+# guest sees a refused dial or no answer, which this rig's probes also read
+# as a working block.
+DOMAINS = ("wlinspect_t", "wlresolve_t")
+
+
+def selinux(since):
+    """No denial for the inspector or responder since the run started.
+
+    Read from the log itself: ausearch has reported zero events on a host
+    whose log held hundreds."""
+    mode = run(["getenforce"], check=False).stdout.strip()
+    record("the host is enforcing", mode == "Enforcing",
+           f"getenforce says {mode!r}")
+    if not AUDIT_LOG.exists():
+        record("audit log is readable", False, f"no {AUDIT_LOG}")
+        return
+    denials = []
+    for line in AUDIT_LOG.read_text(errors="replace").splitlines():
+        if "avc:" not in line or "denied" not in line:
+            continue
+        m = re.search(r"\bmsg=audit\((\d+)", line)
+        if m and float(m.group(1)) < since:
+            continue
+        if any(d in line for d in DOMAINS):
+            denials.append(line[-300:])
+    record(f"no {' or '.join(DOMAINS)} denial during this run", not denials,
+           "\n      ".join(denials) if denials else "0 AVCs since the start")
 
 
 def teardown():
@@ -591,6 +623,7 @@ def main():
     QUIET = args.quiet
 
     preflight()
+    since = time.time()
     try:
         if not args.no_deploy:
             deploy()
@@ -598,6 +631,7 @@ def main():
         rules_checks()
         figs = doctor_figures()
         exporter_checks(figs)
+        selinux(since)
     except BaseException:
         _show_section()
         raise

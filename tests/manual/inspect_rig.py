@@ -127,7 +127,7 @@ AUDIT_LOG = "/var/log/audit/audit.log"
 RECORD_ROOT = "/var/log/workloadctl/egress"
 RECORD_FILE = "requests.log"
 LOG_ID_FIELD = "id"
-NOT_ALLOWLISTED = "not allowlisted"
+BLOCKED_BY_RULE = "blocked by rule"
 
 # A uid that is emphatically not root and not any workload's. `nobody` is 65534
 # on every Fedora host, and the assertion it serves is that the record's 0600
@@ -666,7 +666,7 @@ def records():
     except ValueError:
         reasons = set()
     record(f"{plain}: a denial's reason names which denial it was",
-           NOT_ALLOWLISTED in reasons,
+           BLOCKED_BY_RULE in reasons,
            f"egress rc={denied.returncode}, reasons seen: "
            f"{sorted(x for x in reasons if x)}")
 
@@ -683,7 +683,7 @@ def records():
     # never hit that refusal. Asserted against the shipped CLI, not the module.
     bad = egress(allowed, "--reason", "not allowed")
     record("egress: an unknown --reason is an error, not an empty report",
-           bad.returncode != 0 and NOT_ALLOWLISTED in (bad.stderr or ""),
+           bad.returncode != 0 and BLOCKED_BY_RULE in (bad.stderr or ""),
            f"rc={bad.returncode} {(bad.stderr or '').strip()[:200]}")
 
 

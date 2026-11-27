@@ -208,8 +208,8 @@ def render_request(decision, method, host, req_path) -> list:
             lines.append(f"  broker     sent through the credential broker, "
                          f"keyed with {decision.credential}")
         else:
-            lines.append(f"  broker     sent through the credential broker "
-                         f"with no key: the deciding rule names no credential")
+            lines.append("  broker     sent through the credential broker "
+                         "with no key: the deciding rule names no credential")
     lines.append("  (for a request without method-override headers)")
     return lines
 

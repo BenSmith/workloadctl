@@ -24,7 +24,7 @@ from validation import collect_config_warnings
 from egress_policy import container_uses_resolve
 from tests.test_generator import run_generator, write_config
 from workload_addr import resolve_address
-from tests import rule, splice
+from tests import splice
 
 UID = 10004
 

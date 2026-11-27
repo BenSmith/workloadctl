@@ -80,7 +80,7 @@
 ; gate behind a gate, so the last rules only appear once the earlier ones are
 ; granted.
 ;
-; ONE RESIDUAL DENIAL IS DELIBERATELY NOT GRANTED, AND IS DONTAUDIT'D
+; TWO RESIDUAL DENIALS ARE DELIBERATELY NOT GRANTED, AND ARE DONTAUDIT'D
 ;
 ; The run is green WITH it denied — so granting it would widen the domain for
 ; nothing. An entry leaves this list only when the domain acquires a real
@@ -94,7 +94,11 @@
 ;     one 0x5413 (TIOCGWINSZ): argparse sizing its help formatter, which
 ;     add_argument builds even when no help is printed.
 ;
-; Nothing here opens a unix socket: with the inspector minting and
+;   create on self:unix_dgram_socket   nss-resolve, inside getaddrinfo,
+;     tries a datagram socket first; refused, it falls back to DNS and the
+;     name still resolves.
+;
+; Nothing else here opens a unix socket: with the inspector minting and
 ; terminating for a real guest under `semodule -DB`, this domain attempts no
 ; qemu_var_run_t:sock_file, svirt_t connectto or self:unix_stream_socket.
 ; The guest's clock is workload-clock.cil's business.
@@ -143,8 +147,10 @@
 
 ; stdout/stderr to the journal — the log line per connection.
 (allow wlinspect_t init_t (unix_stream_socket (read write)))
-; The residual tty probe from the header: denied, and not logged.
+; The tty probe from the header: denied, and not logged.
 (dontaudit wlinspect_t init_t (unix_stream_socket (getattr ioctl)))
+; nss-resolve's datagram socket from the header: denied, and not logged.
+(dontaudit wlinspect_t self (unix_dgram_socket (create)))
 
 ; The inherited listening sockets, and this is the rule the design guessed
 ; wrong. The guess was that the fds carry init_t and the domain needs

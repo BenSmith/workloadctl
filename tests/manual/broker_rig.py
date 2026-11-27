@@ -23,12 +23,13 @@ defects lived. Three of those axes are gone. What is left needs two:
   wlbrk-a   credential key-a, placeholder PLACEHOLDER-A
   wlbrk-b   credential key-b, placeholder PLACEHOLDER-B
 
-identical in every other line, including the provider hostname. Only the last of
-the four claims needs the second workload, and it is the claim the design turns
-on -- so the arms differ ONLY in which credential they name, and a difference in
-what comes back has exactly one available explanation.
+identical in every other line that bears on the key, including the provider
+hostname. Only claim 4 needs the second workload, and it is
+the claim the design turns on -- so the arms differ in which credential they
+name and its header convention, and b's `default` allows; claim 4's request
+is decided by a keyed rule on both, so the default cannot touch it.
 
-THE FOUR CLAIMS
+THE CLAIMS
 
 1. A guest reaches a credential-backed host holding a placeholder and never the
    key. Asserted from BOTH ends: the stub reports which Authorization header
@@ -49,6 +50,11 @@ THE FOUR CLAIMS
    useless from inside the guest anyway.
 4. Two workloads get different credentials from two instances. Same provider
    name, same request, two guests, two secrets.
+5. A request to the brokered host that no keyed rule decides still goes
+   through the broker, and arrives with no key and no placeholder: a keyless
+   allow rule under the block default (a), and an undecided request under
+   `default = allow` (b). A block rule refuses at the inspector, named in
+   the record.
 
 THE CONTROLS, AND WHY EACH IS LOAD-BEARING
 
@@ -147,6 +153,11 @@ AUTH_HEADER_DEFAULT = "x-api-key"
 # broker's journal line says whether a request was refused for its Host or for
 # its caller -- different claims with different controls.
 DENY_BODY = "Forbidden"
+# Paths on PROVIDER: one a keyless rule allows, one a block rule refuses,
+# and one no rule names.
+KEYLESS_PATH = "/keyless/"
+BLOCKED_PATH = "/blocked/"
+UNDECIDED_PATH = "/open/"
 
 HOSTS_FILE = Path("/etc/hosts")
 HOSTS_MARK = "# added by broker_rig.py -- removed at teardown"
@@ -181,6 +192,9 @@ class Arm:
     # so one run covers both the default and an overridden convention.
     auth_header: str | None = None
     auth_format: str | None = None
+    # `default = {action = "allow"}`, so a request no rule decides is
+    # allowed -- and, to a brokered host, goes through the broker keyless.
+    default_allow: bool = False
 
     @property
     def header(self):
@@ -202,7 +216,8 @@ ARMS = [
     # recorded as fully authorised and brokered.
     Arm("wlbrk-b", credential="key-b", placeholder="PLACEHOLDER-B",
         secret="SECRET-WLBRK-B",
-        auth_header="Authorization", auth_format="Bearer {secret}"),
+        auth_header="Authorization", auth_format="Bearer {secret}",
+        default_allow=True),
 ]
 BY_NAME = {a.name: a for a in ARMS}
 
@@ -605,6 +620,10 @@ def toml_for(arm):
         # dials it, so an instance for an unfiltered VM would hold decrypted
         # material for a path that does not exist, and validation refuses it.
         'egress = "filtered"',
+    ]
+    if arm.default_allow:
+        lines.append('default = { action = "allow" }')
+    lines += [
         "",
         # Every [vm.network] scalar is above this line: the tables below end
         # that section and TOML will not let it be reopened, so a scalar written
@@ -639,6 +658,20 @@ def toml_for(arm):
         'path       = "/v2/*"',
         'action     = "allow"',
         f'credential = "{arm.credential}"',
+        "",
+        # Keyless: an allow with no credential, to the brokered host.
+        "[[vm.network.rule]]",
+        'method     = "GET"',
+        f'host       = "{PROVIDER}"',
+        f'path       = "{KEYLESS_PATH}*"',
+        'action     = "allow"',
+        "",
+        # Under arm b's allow default, only this rule refuses it.
+        "[[vm.network.rule]]",
+        'method     = "GET"',
+        f'host       = "{PROVIDER}"',
+        f'path       = "{BLOCKED_PATH}*"',
+        'action     = "block"',
         "",
         # NO [[vm.network.internal]] ENTRY, AND THAT IS AN ASSERTION.
         #
@@ -848,6 +881,18 @@ def claim_1_and_4():
            f"a={seen['wlbrk-a']!r} b={seen['wlbrk-b']!r}")
 
 
+def credential_id(arm):
+    """The id this arm's broker holds for PROVIDER, off its loaded `--host`.
+
+    The inspector sends this id as `Moat-Credential` and records it as the
+    credential; a request naming no credential is refused before forwarding.
+    """
+    loaded = run(["systemctl", "show", "-p", "ExecStart", "--value",
+                  f"workload-{arm.name}-broker.service"], check=False).stdout
+    found = re.search(rf"--host {re.escape(PROVIDER)}=(\S+)", loaded)
+    return found.group(1) if found else None
+
+
 def claim_2(addresses):
     """A Host the broker does not know is refused -- and the controls that make
     that refusal mean what it says."""
@@ -857,6 +902,7 @@ def claim_2(addresses):
     uid, gid = uid_of(arm.name), gid_of(arm.name)
 
     unit = f"workload-{arm.name}-broker.service"
+    named = credential_id(arm)
 
     def dial(as_uid, as_gid, host, label, reason):
         cursor = journal_cursor(unit)
@@ -865,7 +911,7 @@ def claim_2(addresses):
             argv = ["setpriv", f"--reuid={as_uid}", f"--regid={as_gid}",
                     "--clear-groups"]
         argv += ["curl", "-sS", "-m", "15", "-w", "\nHTTP:%{http_code}",
-                 "-H", f"Host: {host}",
+                 "-H", f"Host: {host}", "-H", f"Moat-Credential: {named}",
                  f"http://{addr}:{BROKER_PORT}/v1/models"]
         p = run(argv, check=False, timeout=60)
         body, code, rc = parse(p)
@@ -940,6 +986,74 @@ def claim_3(addresses):
                    f"guest's OWN loopback, and nothing listens there")
 
 
+def record_rows(arm):
+    """The arm's egress record rows for PROVIDER, oldest first."""
+    f = RECORD_ROOT / arm.name / RECORD_FILE
+    rows = []
+    if f.exists():
+        for line in f.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("host") == PROVIDER:
+                rows.append(row)
+    return rows
+
+
+def claim_5():
+    """Requests to the brokered host the keyed rules do not decide.
+
+    They still go through the broker, which sends them keyless: the guest's
+    placeholder is stripped and no key is attached. Under the block default
+    that takes a keyless allow rule; under an allow default, any request
+    no rule decides. A block rule refuses at the inspector.
+    """
+    say("== claim 5: keyless requests to a brokered host, and a block ==")
+    cases = [(BY_NAME["wlbrk-a"], f"{KEYLESS_PATH}x",
+              "a keyless allow rule, under the block default"),
+             (BY_NAME["wlbrk-b"], f"{UNDECIDED_PATH}x",
+              "a request no rule decides, under default = allow")]
+    for arm, path, what in cases:
+        r = guest(arm.name, CURL + f'-H "{arm.header}: ${GUEST_ENV}" '
+                  f'https://{PROVIDER}{path}')
+        body, code, rc = parse(r)
+        doc = stub_body(body) or {}
+        sent = {k: doc.get(k, "") for k in ("authorization", "x-api-key")}
+        record(f"{arm.name}: {what} reaches {PROVIDER} with no key",
+               code == "200" and doc.get("path") == path
+               and not any(sent.values())
+               and not any(a.secret in body for a in ARMS),
+               f"rc={rc} http={code} stub saw {sent} -- the guest sent its "
+               f"placeholder in {arm.header}, so anything there is a key "
+               f"attached or a placeholder not stripped")
+        row = next((x for x in reversed(record_rows(arm))
+                    if x.get("path") == path), None)
+        want = broker_address(uid_of(arm.name))
+        record(f"{arm.name}: the record says it went to the broker, keyless",
+               bool(row) and row.get("decision") == "allowed"
+               and not row.get("credential")
+               and str(row.get("upstream", "")).startswith(want),
+               json.dumps({k: row.get(k) for k in
+                           ("decision", "credential", "upstream")})
+               if row else "no record"
+               + f" (want upstream {want}:{BROKER_PORT}, no credential)")
+
+    arm = BY_NAME["wlbrk-b"]
+    path = f"{BLOCKED_PATH}x"
+    body, code, rc = parse(guest(arm.name, CURL + f'https://{PROVIDER}{path}'))
+    record(f"{arm.name}: a block rule refuses under default = allow",
+           code == "403", f"rc={rc} http={code} body={body[:120]!r}")
+    row = next((x for x in reversed(record_rows(arm))
+                if x.get("path") == path), None)
+    record(f"{arm.name}: the record names the block rule",
+           bool(row) and row.get("decision") == "blocked"
+           and row.get("reason") == "blocked by rule"
+           and BLOCKED_PATH in str(row.get("rule", "")),
+           json.dumps({k: row.get(k) for k in ("decision", "reason", "rule")})
+           if row else "no record")
+
+
 def the_record():
     """The inspector-to-broker seam: does the inspector say the request went to the broker?
 
@@ -960,16 +1074,17 @@ def the_record():
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
-        brokered = [r for r in rows if r.get("host") == PROVIDER]
+        brokered = [r for r in rows if r.get("host") == PROVIDER
+                    and str(r.get("path", "")).startswith("/v1/")]
         record(f"{arm.name} recorded the request to {PROVIDER}",
                bool(brokered), f"{len(rows)} rows, {len(brokered)} for the host")
         if not brokered:
             continue
         row = brokered[-1]
+        want = credential_id(arm)
         record(f"{arm.name} record names the credential that rode along",
-               row.get("credential") == arm.credential,
-               f"credential={row.get('credential')!r} "
-               f"(want {arm.credential!r})")
+               want is not None and row.get("credential") == want,
+               f"credential={row.get('credential')!r} (want {want!r})")
         record(f"{arm.name} record's upstream is its own broker",
                str(row.get("upstream", "")).startswith(
                    broker_address(uid_of(arm.name))),
@@ -1081,6 +1196,7 @@ def main():
         claim_1_and_4()
         claim_2(addresses)
         claim_3(addresses)
+        claim_5()
         the_record()
         selinux(since)
     finally:

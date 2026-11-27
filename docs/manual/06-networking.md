@@ -387,8 +387,8 @@ LAN's ordinary DNS, and use that name in the policy.
 almost never what you want. A guest that cannot resolve can dial only
 addresses, and an address reaches the inspector with no name to match, so
 every name-based destination fails while the workload starts cleanly.
-`validate` rejects it beside a `rule`, an `internal` entry or an `allow`
-entry written by name, and warns even in the one case that works, a
+`validate` rejects it beside a `rule`, an allow `default`, an `internal`
+entry or an `allow` entry written by name, and warns even in the one case that works, a
 workload whose destinations are all `allow` entries by address. It is not
 what keeps DNS from carrying data out; the responder already does that.
 

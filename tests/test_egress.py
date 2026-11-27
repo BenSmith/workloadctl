@@ -138,9 +138,9 @@ class TestSkeleton(unittest.TestCase):
                  if d.endswith("drop")
                  and d.startswith("add rule inet workload_filter output")]
         self.assertTrue(drops, "no drop rule in the skeleton")
-        for rule in drops:
-            self.assertTrue(any(g in rule for g in guards),
-                            f"unguarded drop rule: {rule}")
+        for nft_rule in drops:
+            self.assertTrue(any(g in nft_rule for g in guards),
+                            f"unguarded drop nft_rule: {nft_rule}")
 
     def test_chain_policy_is_accept(self):
         """So an abandoned table is inert rather than a host-wide outage.
@@ -223,12 +223,12 @@ class TestSkeleton(unittest.TestCase):
         self.assertEqual(len(loopback), 2,
                          f"expected one loopback accept per family: {loopback}")
         rules = [d for d in self.directives if d.startswith("add rule")]
-        for rule in loopback:
-            self.assertIn(f"@{NFT_SET_FILTERED}", rule,
+        for nft_rule in loopback:
+            self.assertIn(f"@{NFT_SET_FILTERED}", nft_rule,
                           "the loopback accept must be guarded on membership")
-            self.assertIn("accept", rule)
+            self.assertIn("accept", nft_rule)
             self.assertLess(
-                rules.index(rule),
+                rules.index(nft_rule),
                 max(i for i, r in enumerate(rules) if r.endswith("drop")),
                 "the loopback accept must precede the drop")
 
@@ -456,8 +456,8 @@ class TestInternalDestinationGuard(unittest.TestCase):
         connections made TO an exempt process whenever the client's source
         address falls in one of these ranges -- 127.0.0.1 being the obvious
         one."""
-        for rule in self._drops():
-            self.assertIn("ct direction original", rule, rule)
+        for nft_rule in self._drops():
+            self.assertIn("ct direction original", nft_rule, nft_rule)
 
     def test_name_resolution_is_exempted_before_the_drop(self):
         """The inspector resolves through the host's configured resolver, which
@@ -581,9 +581,9 @@ class TestRuleOrderIsPinned(unittest.TestCase):
             "enforcement here, so update EXPECTED with the new rule in its "
             "intended position rather than appending it:\n  "
             + "\n  ".join(self.rules))
-        for rule, (label, required) in zip(self.rules, self.EXPECTED):
+        for nft_rule, (label, required) in zip(self.rules, self.EXPECTED):
             for token in required:
-                self.assertIn(token, rule, f"rule {label!r} lost {token!r}: {rule}")
+                self.assertIn(token, nft_rule, f"nft_rule {label!r} lost {token!r}: {nft_rule}")
 
     def test_the_cross_workload_guards_exempt_root_and_no_one_else(self):
         """The guards must exempt ROOT, not `@wl_filtered`.
@@ -608,16 +608,16 @@ class TestRuleOrderIsPinned(unittest.TestCase):
                   if f"@{NFT_SET_INSPECT_LIVE}" in r
                   or f"@{NFT_SET_INSPECT_LIVE6}" in r]
         self.assertEqual(len(guards), 2, f"expected both family guards: {guards}")
-        for rule in guards:
+        for nft_rule in guards:
             self.assertIn(
-                "meta skuid != 0", rule,
+                "meta skuid != 0", nft_rule,
                 "the cross-workload guard lost its root exemption -- host "
-                f"tooling probes as root and would now be dropped: {rule}")
+                f"tooling probes as root and would now be dropped: {nft_rule}")
             self.assertNotIn(
-                f"@{NFT_SET_FILTERED}", rule,
+                f"@{NFT_SET_FILTERED}", nft_rule,
                 "the guard is scoped to workloads already under policy, so "
                 "an unfiltered VM, an untriggered container or an ordinary "
-                f"host user walks straight through it: {rule}")
+                f"host user walks straight through it: {nft_rule}")
 
     def test_the_cross_workload_guards_do_not_name_the_listener_ranges(self):
         """The guard's destination is the live set, never the bare prefix.
@@ -636,15 +636,15 @@ class TestRuleOrderIsPinned(unittest.TestCase):
         a set, it restores the inertness property
         test_the_drop_is_guarded_by_set_membership defends.
         """
-        for rule in self.rules:
-            if not rule.endswith("drop") or "output" not in rule:
+        for nft_rule in self.rules:
+            if not nft_rule.endswith("drop") or "output" not in nft_rule:
                 continue
             for prefix in ("198.18.0.0/16", "2001:2::/48"):
                 self.assertNotIn(
-                    prefix, rule,
+                    prefix, nft_rule,
                     "an output-chain drop names the listener range literally "
                     "instead of @wl_inspect_live, which drops host traffic "
-                    f"workloadctl has no business dropping: {rule}")
+                    f"workloadctl has no business dropping: {nft_rule}")
 
     def test_every_destination_drop_is_qualified_to_the_original_direction(self):
         """A drop that does not say `ct direction original` also drops replies.
@@ -657,15 +657,15 @@ class TestRuleOrderIsPinned(unittest.TestCase):
         alone (the default drop) are exempt: they are the fallthrough, and a
         reply that reaches them was already refused by everything above.
         """
-        for rule in self.rules:
-            if not rule.endswith("drop"):
+        for nft_rule in self.rules:
+            if not nft_rule.endswith("drop"):
                 continue
-            if "daddr" not in rule:
+            if "daddr" not in nft_rule:
                 continue          # membership-only fallthrough
             self.assertIn(
-                "ct direction original", rule,
+                "ct direction original", nft_rule,
                 "a destination-keyed drop without `ct direction original` "
-                f"also drops the reply leg of established connections: {rule}")
+                f"also drops the reply leg of established connections: {nft_rule}")
 
 
 class TestInputChain(unittest.TestCase):
@@ -739,11 +739,11 @@ class TestInputChain(unittest.TestCase):
                     "input chain declaration")
         self.assertIn("policy accept", decl)
         self.assertTrue(self.input_rules, "the input chain is empty")
-        for rule in self.input_rules:
-            self.assertIn("drop", rule)
+        for nft_rule in self.input_rules:
+            self.assertIn("drop", nft_rule)
             for verdict in ("accept", "reject", "return", "goto", "jump"):
-                self.assertNotIn(f" {verdict}", rule,
-                                 f"the input chain holds only drops: {rule}")
+                self.assertNotIn(f" {verdict}", nft_rule,
+                                 f"the input chain holds only drops: {nft_rule}")
 
     def test_the_loopback_exemption_is_on_both_drops(self):
         """`iif != lo` is the entire exemption, and it is the load-bearing
@@ -758,10 +758,10 @@ class TestInputChain(unittest.TestCase):
         drops must carry it, because a single missing one is the whole
         failure.
         """
-        for rule in self.input_rules:
-            self.assertIn("iif != lo", rule,
+        for nft_rule in self.input_rules:
+            self.assertIn("iif != lo", nft_rule,
                           f"a drop without the loopback exemption breaks "
-                          f"host-local traffic on these ranges: {rule}")
+                          f"host-local traffic on these ranges: {nft_rule}")
 
     def test_both_drops_are_counted(self):
         """The off-box-arrivals figure IS these two counters, and it is the
@@ -788,10 +788,10 @@ class TestInputChain(unittest.TestCase):
         own connection and would still be caught, but a packet that merely
         LOOKED like a reply would no longer be.
         """
-        for rule in self.input_rules:
-            self.assertNotIn("ct direction", rule,
+        for nft_rule in self.input_rules:
+            self.assertNotIn("ct direction", nft_rule,
                              f"a ct direction qualifier on an input drop "
-                             f"would let a forged reply through: {rule}")
+                             f"would let a forged reply through: {nft_rule}")
 
 
 class TestElementModel(unittest.TestCase):
@@ -2650,6 +2650,12 @@ class TestRung2Schema(unittest.TestCase):
         errors = self._egress({"resolver": "none",
                                "rule": [rule("a.example")]})
         self.assertTrue(any(".rule" in e and "resolver" in e
+                            for e in errors), errors)
+
+    def test_resolver_none_beside_an_allow_default_is_refused(self):
+        errors = self._egress({"resolver": "none",
+                               "default": {"action": "allow"}})
+        self.assertTrue(any("allow .default" in e and "resolver" in e
                             for e in errors), errors)
 
     def test_a_wildcard_internal_entry_over_an_allowed_name_is_accepted(self):
