@@ -338,5 +338,18 @@ class TestTheCommandReportsIt(_PolicyDriftCase):
         self.assertEqual(payload["documents"], [])
 
 
+
+class TheDocumentIsItsOwnTest(unittest.TestCase):
+
+    def test_editing_one_rendered_default_leaves_the_next_render_alone(self):
+        """Drift and the digest compare a render against the file, so a
+        render that shared state with an earlier one would report a change
+        the TOML never made."""
+        from egress_policy import vm_inspect_policy
+        vm_inspect_policy("a", {})["default"]["status"] = 451
+        self.assertEqual(vm_inspect_policy("b", {})["default"],
+                         {"action": "block"})
+
+
 if __name__ == "__main__":
     unittest.main()

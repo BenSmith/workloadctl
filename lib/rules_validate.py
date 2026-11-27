@@ -113,7 +113,7 @@ def _refusal(text: str, scalar: str, table: str) -> str:
         return scalar + ".default" + text.removeprefix("'default'")
     if "'default'" in text:
         return f"{scalar}.default: {text}"
-    return f"{table} {text}"
+    return f"{table} {text.removeprefix('rule ')}"
 
 
 def internal_is_reachable(policy, host: str) -> bool:

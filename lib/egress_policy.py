@@ -370,7 +370,7 @@ def render_rules(name: str | None, net: dict) -> list[dict]:
 
 def render_default(net: dict):
     """The document's `default`: the table written, or DEFAULT_RULE."""
-    return net.get("default", DEFAULT_RULE)
+    return net["default"] if "default" in net else dict(DEFAULT_RULE)
 
 
 def vm_inspect_policy(name: str, net: dict) -> dict:

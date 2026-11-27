@@ -213,7 +213,7 @@ class CommandTest(unittest.TestCase):
 
     def _args(self, **kw):
         fields = {"workload": "wl", "host": None, "path": None,
-                  "method": "GET", "json": False}
+                  "method": None, "json": False}
         fields.update(kw)
         return mock.Mock(**fields)
 
@@ -247,6 +247,14 @@ class CommandTest(unittest.TestCase):
         self.assertIn("most specific first", every)
         self.assertIn("request by request", one)
         self.assertIn("keyed with broker-wl-tok", req)
+
+    def test_a_method_without_a_path_is_refused(self):
+        """The host view is not per-method, so answering it would read as
+        the decision for that method."""
+        code, out = self._run(self._args(host="api.example.com",
+                                         method="DELETE"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
 
     def test_a_path_the_listener_cannot_read_exits_nonzero(self):
         code, _ = self._run(self._args(host="api.example.com", path="/a#b"))

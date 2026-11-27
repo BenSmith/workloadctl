@@ -51,26 +51,26 @@ class _Substrate:
     def test_a_path_not_in_normalised_form(self):
         self.assertRefused(
             dict(rule=[rule(path="/v1/../v2")]),
-            f"{self.TABLE} rule * pypi.org /v1/../v2: path '/v1/../v2' is "
+            f"{self.TABLE} * pypi.org /v1/../v2: path '/v1/../v2' is "
             f"not in the form a request is matched in; it is written '/v2'")
 
     def test_a_rule_inside_a_splice(self):
         self.assertRefused(dict(rule=[
             rule(host="*.example.com", action="splice", reason="no CA"),
             rule(host="a.example.com", method="GET", path="/a")]),
-            f"{self.TABLE} rule GET a.example.com /a is at or inside "
+            f"{self.TABLE} GET a.example.com /a is at or inside "
             f"splice * *.example.com *")
 
     def test_an_allow_under_tls_splice(self):
         self.assertRefused(
             dict(tls="splice", tls_reason="no CA", rule=[rule()]),
-            f"{self.TABLE} rule * pypi.org *: under tls 'splice' nothing "
+            f"{self.TABLE} * pypi.org *: under tls 'splice' nothing "
             f"is decrypted")
 
     def test_a_missing_field(self):
         self.assertRefused(
             dict(rule=[{"method": "*", "host": "a.example", "action": "allow"}]),
-            f"{self.TABLE} rule 0 has no 'path'")
+            f"{self.TABLE} 0 has no 'path'")
 
     def test_a_refusal_of_the_default_names_the_key(self):
         self.assertRefused(

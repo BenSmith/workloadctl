@@ -221,7 +221,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="A hostname to ask about. Omit to list every rule")
     parser.add_argument("path", nargs="?", metavar="PATH",
                         help="A request path, for the decision on one request")
-    parser.add_argument("--method", default="GET",
+    parser.add_argument("--method",
                         help="The request's method, with PATH (default GET)")
     parser.add_argument("--json", action="store_true",
                         help="Print the report as a JSON object")
@@ -251,9 +251,12 @@ def cmd_rules(args, manager):
 
     host = getattr(args, "host", None)
     req = getattr(args, "path", None)
-    method = str(getattr(args, "method", "GET") or "GET").upper()
+    method = str(getattr(args, "method", None) or "GET").upper()
     if host:
         host = normalize_hostname(host)
+    if req is None and getattr(args, "method", None) is not None:
+        cli_log.error("--method asks about one request, so it needs PATH")
+        return 1
     decision = None
     if req is not None:
         try:

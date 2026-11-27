@@ -31,6 +31,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from moatery.egress_record import DROP_REASONS
 from moatery.inspect_policy import Policy, load_policy
 from tests import MOATERY_CHECKOUT, MOATERY_LIBEXEC, REPO_ROOT, script_env
 
@@ -48,18 +49,21 @@ PUBLISHED = {
     "moatery.egress_mint": {"pem_fingerprint"},
     "moatery.egress_plane": {"CLEARTEXT", "PLANES", "TLS"},
     "moatery.egress_record": {
-        "DROP_BROKER_UNREACHABLE", "DROP_MISDIRECTED",
+        "DROP_BLOCKED", "DROP_BROKER_UNREACHABLE", "DROP_MISDIRECTED",
         "DROP_MISDIRECTED_LISTED", "DROP_NOT_HTTP", "DROP_NOT_HTTP_POLICY",
-        "DROP_READINGS_SPLIT", "DROP_REASONS", "LOG_ID_FIELD", "LOG_REQ_FIELD", "RECORD_DECISIONS",
-        "RECORD_MODES"},
+        "DROP_READINGS_SPLIT", "DROP_REASONS", "LOG_ID_FIELD",
+        "LOG_REQ_FIELD", "RECORD_DECISIONS", "RECORD_MODES"},
     "moatery.egress_status": {
         "BoundedCounts", "OTHER_KEY", "STATUS_TOP_N", "clear_status",
         "write_status"},
     "moatery.inspect_document": {
-        "INSPECT_DIGEST_KEY", "TLS_DEFAULT", "TLS_MODES", "host_matches",
-        "hostname_control_character", "hostname_match",
-        "inspect_policy_digest", "normalise_path", "normalize_hostname"},
-    "moatery.inspect_policy": {"policy_from_document"},
+        "INSPECT_DIGEST_KEY", "RULE_ACTIONS", "Rule", "TLS_DEFAULT",
+        "TLS_MODES", "host_matches", "hostname_control_character",
+        "hostname_match", "inspect_policy_digest", "matching_rules",
+        "normalise_path", "normalize_hostname"},
+    "moatery.inspect_policy": {"Policy", "policy_from_document"},
+    "moatery.request_filter": {
+        "REQUEST_FILTERS_DIGEST_KEY", "load_request_filters"},
     "moatery.sd_listen": {"NotSocketActivated",
                           "inherited_listening_sockets"},
 }
@@ -75,6 +79,24 @@ RESOLVE_STATUS_PUBLISHED = frozenset({
     ("queries", "synthesised"), ("queries", "static"), ("queries", "nodata"),
     ("queries", "malformed"), ("unlisted",), ("unlisted_names",),
     ("written_at",)})
+# moatery's interface document, "The inspector's status file". A path whose
+# value is a map ({reason: count}) covers every key beneath it.
+INSPECT_STATUS_PUBLISHED = frozenset({
+    ("policy_digest",), ("request_filters_digest",),
+    ("dispositions", "spliced"), ("dispositions", "terminated"),
+    ("dispositions", "allowed"), ("dispositions", "blocked"),
+    ("filtered", "passed"), ("filtered", "rewrote"),
+    ("drop_reasons",), ("suspects",), ("per_host",), ("per_host_totals",),
+    ("concurrency", "open"), ("concurrency", "refused"),
+    ("internal_refusals_total",), ("caller_unresolved",), ("credentialed",),
+    ("credential_unauthorized",), ("per_credential",),
+    ("lists", "default"), ("lists", "rules"), ("lists", "credentials"),
+    ("lists", "request_filters"), ("record_failures",), ("bumped",),
+    ("ech", "seen"), ("ech", "alarm"),
+    ("mint", "mints"), ("mint", "hits"), ("mint", "denied_mints"),
+    ("mint", "denied_hits"), ("mint", "throttled"), ("mint", "failed"),
+    ("mint", "working_set"), ("mint", "denials"), ("mint", "ca", "sha256"),
+    ("mint", "ca", "not_after")})
 
 # The inspector's flags the generator hands, exactly: one per value the
 # inspector must be told and cannot derive. moat-inspect takes two more,
@@ -110,8 +132,9 @@ BROKER_HANDED = BROKER_REQUIRED | {
 # Keys the document carries that the reader has no field for.
 DOCUMENT_ONLY = frozenset()
 # Reader fields no policy document carries: the digest is the status
-# file's, and the request filters come from their own document.
-READER_ONLY = frozenset({"digest", "request_filters"})
+# file's, the request filters come from their own document, and the
+# credentials are derived from the rules.
+READER_ONLY = frozenset({"digest", "request_filters", "credentials"})
 
 SHIPPED = ("lib", "bin", "libexec", "generators")
 
@@ -228,16 +251,24 @@ class TestTheDocumentIsTheOneMoateryReads(unittest.TestCase):
             json.dump(doc, f)
         return load_policy(path)
 
+    NET = {
+        "rule": [
+            {"method": "POST", "host": "api.example.com", "path": "/v1/*",
+             "action": "allow", "credential": "tok", "reason": "the API"},
+            {"method": "*", "host": "nas.example.com", "path": "*",
+             "action": "allow"},
+            {"method": "*", "host": "sum.golang.org", "path": "*",
+             "action": "splice"},
+            {"method": "DELETE", "host": "*.example.com", "path": "*",
+             "action": "block"}],
+        "internal": [{"host": "nas.example.com", "reason": "nas"}],
+        "credential": [{"name": "tok", "placeholder": "PH", "env": "TOK"}],
+    }
+
     def test_every_key_written_is_a_key_read(self):
         from egress_policy import container_inspect_policy, vm_inspect_policy
-        vm = vm_inspect_policy({
-            "hosts": ["example.com"],
-            "internal": [{"host": "nas.example.com", "reason": "nas"}],
-            "splice": [{"host": "pinned.example.com", "reason": "pinned"}],
-            "policy": [{"host": "api.example.com", "methods": ["GET"]}]})
-        container = container_inspect_policy({
-            "hosts": ["example.com"],
-            "policy": [{"host": "api.example.com", "methods": ["GET"]}]})
+        vm = vm_inspect_policy("web", self.NET)
+        container = container_inspect_policy("web", self.NET)
         fields = set(Policy._fields) - READER_ONLY
         self.assertEqual(set(vm) | set(container), fields | DOCUMENT_ONLY)
         for doc in (vm, container):
@@ -247,20 +278,34 @@ class TestTheDocumentIsTheOneMoateryReads(unittest.TestCase):
             for key in READER_ONLY:
                 self.assertNotIn(key, doc)
 
-    def test_the_lists_arrive(self):
+    def test_the_rules_arrive_in_the_order_written(self):
+        from credential_entries import broker_credential
         from egress_policy import vm_inspect_policy
-        policy = self._load(vm_inspect_policy({
-            "hosts": ["example.com", "nas.example.com",
-                      "sum.golang.org"],
-            "tls": "inspect",
-            "internal": [{"host": "nas.example.com", "reason": "nas"}],
-            "splice": [{"host": "sum.golang.org", "reason": "a log"}]}))
-        self.assertEqual(policy.hosts,
-                         ("example.com", "nas.example.com",
-                          "sum.golang.org"))
+        policy = self._load(vm_inspect_policy("web", {**self.NET,
+                                                      "tls": "inspect"}))
         self.assertEqual(policy.tls, "inspect")
+        self.assertEqual(
+            [(r.method, r.host, r.path, r.action, r.status, r.credential)
+             for r in policy.rules],
+            [("POST", "api.example.com", "/v1/*", "allow", None,
+              broker_credential("web", "tok")[1]),
+             ("*", "nas.example.com", "*", "allow", None, None),
+             ("*", "sum.golang.org", "*", "splice", None, None),
+             ("DELETE", "*.example.com", "*", "block", 403, None)])
         self.assertEqual(policy.internal_expected, ("nas.example.com",))
-        self.assertEqual(policy.splice, ("sum.golang.org",))
+
+    def test_the_default_arrives(self):
+        """Unwritten, it is a block: a document with no `default` is
+        refused, so the renderer must never leave it out."""
+        from egress_policy import vm_inspect_policy
+        rule = self.NET["rule"][1]
+        for net, action in (({"rule": [rule]}, "block"),
+                            ({"rule": [rule], "default": {"action": "allow"}},
+                             "allow")):
+            with self.subTest(action):
+                default = self._load(vm_inspect_policy("web", net)).default
+                self.assertTrue(default.default)
+                self.assertEqual(default.action, action)
 
     def test_the_internal_list_is_carried_under_its_new_name(self):
         """The rendered key is `internal_expected`, not `internal`.
@@ -272,39 +317,28 @@ class TestTheDocumentIsTheOneMoateryReads(unittest.TestCase):
         cosmetic drift; it is a workload whose inspector will not run.
         """
         from egress_policy import container_inspect_policy, vm_inspect_policy
-        net = {
-            "hosts": ["nas.example.com"],
-            "internal": [{"host": "nas.example.com", "reason": "nas"}],
-        }
-        for doc in (vm_inspect_policy(net), container_inspect_policy(net)):
+        for doc in (vm_inspect_policy("web", self.NET),
+                    container_inspect_policy("web", self.NET)):
             self.assertEqual(doc["internal_expected"], ["nas.example.com"])
             self.assertNotIn("internal", doc)
 
-    def test_a_policy_entry_arrives_with_its_credential(self):
+    def test_a_key_left_out_of_a_rule_is_refused_not_widened(self):
+        """A rule states method, host, path and action. A renderer that
+        filled a missing one with `*` would allow more than was written;
+        the loader refuses the rule instead."""
         from egress_policy import vm_inspect_policy
-        entry, = self._load(vm_inspect_policy({
-            "policy": [{"host": "api.example", "methods": ["POST"],
-                        "paths": ["/v1/*"], "credential": "tok"}]})).policy
-        self.assertEqual((entry.host, entry.methods, entry.paths,
-                          entry.credential),
-                         ("api.example", ("POST",), ("/v1/*",), "tok"))
-
-    def test_an_absent_key_arrives_as_any(self):
-        """The config's absent key is ANY, written `["*"]`; a writer that
-        sent `[]` would deny everything on a host the config permits, in
-        silence, and one that sent null is refused by the loader."""
-        from egress_policy import vm_inspect_policy
-        entry, = self._load(vm_inspect_policy({
-            "policy": [{"host": "a.example"}]})).policy
-        self.assertEqual((entry.methods, entry.paths), (("*",), ("*",)))
-        self.assertTrue(entry.permits("DELETE", "/anything"))
+        doc = vm_inspect_policy("web", {"rule": [
+            {"host": "a.example", "path": "*", "action": "allow"}]})
+        self.assertNotIn("method", doc["rules"][0])
+        with self.assertRaises(ValueError):
+            self._load(doc)
 
     def test_a_key_moatery_does_not_take_is_refused(self):
         """moatery refuses a document key it does not take, so a key
         written here and not there stops every inspector at its start."""
         from egress_policy import vm_inspect_policy
-        doc = vm_inspect_policy({"hosts": ["a.example"]})
-        self.assertEqual(self._load(doc).hosts, ("a.example",))
+        doc = vm_inspect_policy("web", self.NET)
+        self.assertEqual(len(self._load(doc).rules), 4)
         with self.assertRaises(ValueError):
             self._load({**doc, "http2": []})
 
@@ -471,6 +505,73 @@ class TestTheResponderStatusIsReadByPublishedKeys(unittest.TestCase):
         self.assertLessEqual(read, RESOLVE_STATUS_PUBLISHED)
 
 
+class _Asked(dict):
+    """A status document that records every path asked of it."""
+
+    def __init__(self, data, asked, at=()):
+        super().__init__(data)
+        self._asked, self._at = asked, at
+
+    def _wrap(self, key, value):
+        path = self._at + (key,)
+        self._asked.add(path)
+        return _Asked(value, self._asked, path) if isinstance(value, dict) \
+            else value
+
+    def get(self, key, default=None):
+        return self._wrap(key, super().get(key, default))
+
+    def __getitem__(self, key):
+        return self._wrap(key, super().__getitem__(key))
+
+
+class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
+    """Every path the figures and diagnose ask of the inspector's status
+    file, recorded as they ask it, against the published list: a key moatery
+    may rename reads as absent, and absent reads as 0 or as nothing found."""
+
+    STATUS = {
+        "policy_digest": "d", "dispositions": {
+            "spliced": 1, "terminated": 1, "allowed": 1, "blocked": 4},
+        "drop_reasons": dict.fromkeys(DROP_REASONS, 1),
+        "per_host": {reason: {"a.example": 1} for reason in DROP_REASONS},
+        "per_host_totals": dict.fromkeys(DROP_REASONS, 1),
+        "concurrency": {"open": 1, "refused": 1},
+        "internal_refusals_total": 1, "caller_unresolved": 1,
+        "credentialed": 1, "credential_unauthorized": 1,
+        "per_credential": {"tok": 1},
+        "lists": {"rules": [], "credentials": {"a.example": "tok"}},
+        "record_failures": 1, "bumped": 1, "ech": {"seen": 1, "alarm": 1},
+        "mint": {"mints": 1, "hits": 1, "denied_mints": 1, "denied_hits": 1,
+                 "throttled": 1, "failed": 1, "working_set": 1,
+                 "denials": 1},
+    }
+
+    def test_every_path_read_is_a_published_key(self):
+        import diagnose_inspect
+        from inspect_figures import figures
+        asked = set()
+        status = _Asked(self.STATUS, asked)
+        figures(status)
+        for fragments in (
+                diagnose_inspect._binding_fragments,
+                diagnose_inspect._caller_identity_fragments,
+                diagnose_inspect._readings_fragments,
+                diagnose_inspect._not_http_fragments,
+                diagnose_inspect._credential_usage_fragments,
+                diagnose_inspect._ca_fragments):
+            fragments(status)
+        for path in (("dispositions", "allowed"), ("dispositions", "blocked"),
+                     ("lists", "credentials")):
+            self.assertIn(path, asked)
+        unpublished = {p for p in asked
+                       if not any(p[:len(k)] == k
+                                  for k in INSPECT_STATUS_PUBLISHED)
+                       and not any(k[:len(p)] == p
+                                   for k in INSPECT_STATUS_PUBLISHED)}
+        self.assertEqual(unpublished, set())
+
+
 class TestTheCaMintIsHandedItsFlags(unittest.TestCase):
     """generate_egress_ca runs moat-mint-ca: a flag it does not take is
     a workload that cannot start, found at the first boot of a filtered
@@ -581,9 +682,11 @@ class TestTheResponderRunsOnWhatWorkloadctlWrites(unittest.TestCase):
         paths = {flag: os.path.join(d, name) for flag, name in (
             ("--policy", "inspect.json"), ("--static", "static.json"),
             ("--status", "status.json"))}
-        Path(paths["--policy"]).write_text(vm_inspect_policy_text({
-            "hosts": ["listed.example"],
-            "policy": [{"host": "*.api.example"}]}))
+        Path(paths["--policy"]).write_text(vm_inspect_policy_text("web", {
+            "rule": [{"method": "*", "host": "listed.example", "path": "*",
+                      "action": "allow"},
+                     {"method": "GET", "host": "*.api.example", "path": "*",
+                      "action": "allow"}]}))
         forge = VmAllowEntry(address=None, host="Git.Local", port=2222,
                              reason="forge")
         Path(paths["--static"]).write_text(json.dumps(resolve_static(
@@ -633,8 +736,8 @@ class TestTheResponderRunsOnWhatWorkloadctlWrites(unittest.TestCase):
         self.assertEqual(status["queries"]["static"], 2)
         # The four A answers; the AAAA had no address to synthesise.
         self.assertEqual(status["queries"]["synthesised"], 4)
-        # A `hosts` name, a policy wildcard and a static name are listed;
-        # the policy wildcard's apex is not.
+        # A rule's name, a rule's wildcard and a static name are listed;
+        # the wildcard's apex is not.
         self.assertEqual(status["unlisted"], 3)
         self.assertEqual(set(status["unlisted_names"]),
                          {"elsewhere.example", "api.example"})
