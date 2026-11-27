@@ -14,6 +14,7 @@ import sys
 
 import imagebuild
 from cli_log import emit_result, error, info
+from cmd_validate import validate_single
 from workload_lib import workload_config_path
 from workloadctl_core import WorkloadConfig, WorkloadManager, require_root
 from substrate import get_substrate, service_active
@@ -108,6 +109,13 @@ def cmd_recreate(args, manager: WorkloadManager):
     VMs: rebuild the cloud-init seed and reboot QEMU onto it)."""
     require_root()
     config = WorkloadConfig(args.workload)
+
+    # The generator skips an invalid workload and exits 0, leaving its old
+    # units in /run; restarting those would apply none of the new config.
+    if not validate_single(config, manager)["passed"]:
+        error(f"Error: '{args.workload}' failed validation; nothing was "
+              f"recreated and the running workload is unchanged.")
+        sys.exit(1)
 
     info(f"Recreating workload: {args.workload}")
     info("  Regenerating service files...")

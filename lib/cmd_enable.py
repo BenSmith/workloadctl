@@ -48,6 +48,7 @@ def cmd_enable(args, manager: WorkloadManager):
 
     # Mark enabled before the daemon-reload below: the boot/CLI generator only
     # emits this workload's units when the marker is present.
+    was_enabled = workload_enabled_marker(args.workload).exists()
     workload_enabled_marker(args.workload).touch()
 
     info("  Reloading systemd...")
@@ -98,6 +99,10 @@ def cmd_enable(args, manager: WorkloadManager):
     try:
         generate_units(config)
     except LifecycleError:
+        if was_enabled:
+            info("  The workload's enabled state and running units are unchanged.")
+            raise
+        info("  Workload left disabled.")
         workload_enabled_marker(args.workload).unlink(missing_ok=True)
         subprocess.run(["systemctl", "daemon-reload"], check=False)
         raise
