@@ -25,9 +25,12 @@ grammar and nothing that turns a uid into an address.
 Everything workload-shaped is on this side: deciding which workloads are
 inspected, deriving addresses from the uid, rendering the policy document,
 arming nftables, and writing the units. The vocabulary of the policy document
-(the hostname rule, the TLS modes, a policy entry and how entries govern a
-request, the digest) is `moatery.inspect_document`, which the renderer here
-and the reader in the inspector both import.
+(the host and path patterns, the TLS modes, the digest) is
+`moatery.inspect_document`, and how ranked rules decide a request is
+`moatery.inspect_policy`'s `policy_from_document`. The renderer here, the
+validator, `rules` and the inspector all import them, so validation is the
+inspector's own reading of the rules (`lib/rules_validate.py`,
+`validate_rules`).
 
 The two substrates share all of it. A VM differs from a container only in
 which TOML table holds the policy, which predicate turns it on, which helper
@@ -42,11 +45,11 @@ exporter.
 
 | Gets | VM | Container |
 |---|---|---|
-| inspector and filter | `egress_policy.vm_uses_inspect`: a VM, not bridged, `egress` filtered | `container_network_config.container_uses_inspect`: any of `hosts`, `allow`, `policy`, and not on the host network |
+| inspector and filter | `egress_policy.vm_uses_inspect`: a VM, not bridged, `egress` filtered | `container_network_config.container_uses_inspect`: any `rule`, any `allow`, or a written `default`, and not on the host network |
 | responder | `egress_policy.vm_uses_resolve`: the above, and `resolver` not `"none"` | `egress_policy.container_uses_resolve`: the above, in a `single` or `pod` workload on pasta |
 | broker | `broker_config.vm_uses_credentials`: inspected, and at least one credential block | `broker_config.container_uses_credentials`: the same |
 
-An inspected VM gets its inspector whether or not it lists `hosts`. A passt
+An inspected VM gets its inspector whether or not it writes a rule. A passt
 VM that is open still runs the filter helper on every start, which purges
 any elements its uid left armed and then stops, and it runs
 `workload-vm-svcaddr` (see [Addressing](#addressing)).
@@ -323,9 +326,10 @@ the cgroup rule; in the filter chain the inspector's lookup is accepted in
 group 6 and its connection in group 8, unless the origin resolved into a
 private range, where group 6 drops it and the guest receives a 502.
 
-If the host's policy entry names a credential, the inspector does not dial
-the origin at all. It dials `127.129.0.4:8081`, plain HTTP over loopback.
-That address is inside 127/8 and so inside `wl_internal4`, which group 6
+If a rule names the host with a credential, the host is brokered, and for
+every allowed request to it the inspector does not dial the origin at all.
+It dials `127.129.0.4:8081`, plain HTTP over loopback, and the broker
+attaches the key only where the deciding rule names it. That address is inside 127/8 and so inside `wl_internal4`, which group 6
 would drop; inspect `up` arms it in `wl_internal_ok4` for any workload with a
 broker, and that element is what lets the dial through. The broker runs as a
 dynamic uid in 61184–65519, outside the workload range, so nothing in the
@@ -412,7 +416,7 @@ quoted with `dq` on the `ExecStart=` line:
   records.
 - `broker_config.broker_command`: `--name`, `--listen`, `--caller-uid`, one
   `--host HOST=SEAL` per brokered host (collapsed, since one host may appear
-  in several policy entries), and `--placeholder`, `--auth-header` and
+  in several rules), and `--placeholder`, `--auth-header` and
   `--auth-format` per selected credential, each written only when the
   credential block states it, so the defaults stay the broker's.
 

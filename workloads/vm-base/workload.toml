@@ -31,30 +31,34 @@ user = "fedora"
 # allowlist that covered them would be worthless as a control.
 #
 # Once the guest is provisioned and you know what it actually talks to, switch
-# it over. There are two allowlists and they are not interchangeable:
+# it over. Rules and the allowlist are not interchangeable:
 #
 #   egress = "filtered"
-#   hosts  = ["example.com", "*.fedoraproject.org"]     # HTTP/HTTPS, by name
+#   rule = [                                            # HTTP/HTTPS, by name
+#     { method = "*", host = "example.com",         path = "*", action = "allow" },
+#     { method = "*", host = "*.fedoraproject.org", path = "*", action = "allow" },
+#   ]
 #
 #   [[vm.network.allow]]                                # the rest, by address
 #   address = "192.0.2.10:22"                           # or by name, with a
 #   reason  = "backup target; SSH, not proxyable"       # port that is not
 #                                                       # 80 or 443
 #
-# `hosts` is matched against the name the guest states — the SNI of a
-# redirected HTTPS connection — with no decryption and no CA. It requires
+# A rule is matched against the name the guest states, and the method and
+# path of each request, in the guest's own inspector. It requires
 # egress = "filtered", because the drop is what leaves a guest that ignores
-# the allowlist nowhere else to go.
+# the rules nowhere else to go.
 # `allow` becomes nftables elements keyed on the destination address, and
 # carries the reason the destination skips inspection. 80 and 443 are refused
 # there: they are redirected into the inspector before the filter chain
-# consults it, so the entry would be armed and never matched. Setting neither
-# list, with egress = "filtered", is a validation error rather than a VM that
+# consults it, so the entry would be armed and never matched. Allowing
+# nothing, with egress = "filtered", is a validation error rather than a VM that
 # boots and can reach nothing.
 #
-# For THIS bundle: setting `hosts` needs nothing in the seed. Hostname policy
-# is a uid-keyed redirect into this workload's own inspector -- the guest is
-# told nothing, dials names normally, and cannot opt out. Do not export
+# For THIS bundle: switching to filtered means uncommenting the CA block in
+# cloud-init/user-data; the rules themselves need nothing in the seed. They
+# sit behind a uid-keyed redirect into this workload's own inspector -- the
+# guest is told nothing, dials names normally, and cannot opt out. Do not export
 # http_proxy/https_proxy into a guest built from this bundle: nothing listens
 # at such an endpoint, so a client honouring those variables fails where
 # every client that ignores them works.

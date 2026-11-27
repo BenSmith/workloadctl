@@ -403,14 +403,14 @@
 # ports = ["8080:80", "127.0.0.1:9000:9000"]
 
 # --- Egress filtering ------------------------------------------------------
-# Off until a workload has any of hosts, [[network.allow]] or
-# [[network.policy]]. Any one of them turns it on, and then everything the
-# workload sends that nothing allows is dropped. A container has no `egress`
+# Off until a workload has any [[network.rule]], any [[network.allow]] or a
+# `default`. Any one of them turns it on, and then everything the workload
+# sends that nothing allows is dropped. A container has no `egress`
 # key; one written here is ignored.
 # A VM has the same keys under [vm.network], filtered by default. Each VM
 # entry below says only where it differs from the container entry here.
 # A filtered container's image is fetched outside its filter, so no
-# registry goes in hosts; the image must name its registry and a tag
+# registry needs a rule; the image must name its registry and a tag
 # (06-networking.md "The image pull").
 # On pasta in single or pod mode the workload's DNS is answered by its own
 # responder on the host. In bridge mode, or on a podman network of your own,
@@ -420,25 +420,25 @@
 # Apply a change with `workloadctl recreate`.
 # See: 06-networking.md "Filtering a container", "The same keys on both substrates"
 
-# Host names the workload may reach on ports 80 and 443, as fnmatch patterns
-# matched against the HTTP Host header or the TLS SNI, case-insensitively.
-# "*.example.com" does not match "example.com": list the apex too.
-# Type: array of strings. Default: [].
-# Refused: a scheme, path or port in a pattern; "*" alone.
+# What a request on 80 or 443 that no [[network.rule]] matches gets.
+# Type: inline table, action = "allow" | "block", and a block's status.
+# Default: { action = "block" }, answered 403.
+# Refused: a credential; "allow" under tls = "splice".
 # See: 06-networking.md "Allowing hosts by name"
-# hosts = ["example.com", "*.example.com"]
+# default = { action = "block" }
 
 # What the inspector does with an allowed TLS connection.
-# "inspect": terminates it with the workload's own CA and authorises every
-# request inside by its Host header, so policy entries can apply.
+# "inspect": terminates it with the workload's own CA and decides every
+# request inside by the rules, on its Host header, method and path.
 # "splice": checks the SNI once and relays the bytes undecrypted.
 # Under "inspect", a host that requires a client certificate, or whose
 # certificate this host cannot verify, answers 502, and anything but HTTP/1.1
-# on 443 is closed: splice such a host with [[network.splice]].
-# Type: string, "inspect" | "splice". Default: "inspect" when any
-# [[network.policy]] entry exists, otherwise "splice".
-# Refused: "splice" written without tls_reason; "splice" written beside a
-# policy entry.
+# on 443 is closed: splice such a host with a [[network.rule]].
+# Type: string, "inspect" | "splice". Default: "splice" when every rule is a
+# splice or a block of every method and path with no status, and `default` is
+# a block with no status; otherwise "inspect".
+# Refused: "splice" written without tls_reason; "splice" beside a rule or
+# `default` that needs a request read.
 # See: 06-networking.md "Terminating or splicing TLS"
 # tls = "splice"
 
@@ -476,7 +476,7 @@
 # address = "192.0.2.10"
 
 # The port. Type: integer 1-65535, one port. Refused: 80 and 443, which go to
-# the inspector (use hosts or [[network.policy]]).
+# the inspector (write a [[network.rule]]).
 # validate warns about 53 when the workload has its own responder (single or
 # pod mode on pasta): it hands the workload a resolver past the responder.
 # port = 22
@@ -489,8 +489,8 @@
 # An allowed name meant to resolve to a private address (RFC 1918, loopback,
 # link-local). The inspector otherwise refuses to connect there, with
 # "403 <host> resolves to an internal address".
-# `host` is an fnmatch pattern that must overlap a hosts pattern or a
-# [[network.policy]] host; `reason` is required. Accepted under tls = "splice".
+# `host` is a name or a "*." pattern that some rule, or an allow `default`,
+# could allow; `reason` is required. Accepted under tls = "splice".
 # The name is resolved when the filter is armed, and if it does not resolve to
 # a private address there, the workload does not start. validate warns when it
 # cannot resolve the name.
@@ -498,61 +498,62 @@
 # host = "git.internal"
 # reason = "the LAN forge, over HTTPS"
 
-[[network.splice]]
+[[network.rule]]
 
-# An allowed host whose TLS is relayed undecrypted on a workload that
-# otherwise inspects: for a client that pins its certificate or cannot take
-# the workload's CA, or a host that speaks something other than HTTP/1.1 on
-# 443 (HTTP/2 included).
-# `host` is an fnmatch pattern that must overlap a hosts pattern; `reason` is
-# required.
-# Refused: on a container whose effective tls is already "splice"; for a host
-# a [[network.policy]] entry also matches.
-# See: 06-networking.md "Terminating or splicing TLS"
-# host = "sum.golang.org"
-# reason = "the client verifies a signed log, not the CA chain"
+# What happens to the requests on 80 and 443 that match a method, a host and
+# a path. The most specific rule that matches decides, host first, then path,
+# then method; the order of the file never matters. A request no rule matches
+# takes `default`. The inline form, above the section's first [[...]] table,
+# is the same key:
+# rule = [{ method = "*", host = "example.com", path = "*", action = "allow" }]
+# moatery's loader reads the rules; validate reports its refusals.
+# See: 06-networking.md "Allowing hosts by name", "Methods and paths",
+#      "How rules rank"; https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md
 
-[[network.policy]]
+# The method. Required. Type: string, an HTTP method, or "*".
+# Refused: a name that is not a registered HTTP method; CONNECT; PRI.
+# method = "POST"
 
-# Methods and paths allowed on an inspected host.
-# A host that any entry matches is governed by entries alone; a host in hosts
-# that no entry matches is allowed any method and path. An entry also allows
-# its host, so it need not be listed in hosts. Entries that match one host
-# add together; none can take anything away.
-# On a container the first entry makes the effective tls "inspect", so
-# ca_delivery becomes required.
-# See: 06-networking.md "Methods and paths", "How entries combine"
-
-# The host. Required. Type: fnmatch pattern, case-insensitive.
+# The host. Required. Type: string, a name, "*." and a name (every name under
+# it, not the name itself), or "*". Case-insensitive.
+# Refused: any other wildcard; a scheme, port or path.
 # host = "api.example.com"
 
-# HTTP method names, case-insensitive. Omitted: any method.
-# Type: array of strings.
-# Refused: a name that is not a registered HTTP method; CONNECT; PRI; [].
-# methods = ["POST"]
+# The path. Required. Type: string, an exact path, a prefix ending "/*" (the
+# prefix and everything under it), or "*". Case-sensitive; the query is never
+# matched.
+# Refused: "/*"; a "*" anywhere else; "?" or "#"; dot segments or doubled
+# slashes.
+# path = "/v1/messages"
 
-# Paths, as fnmatch patterns over the path alone (no query), case-sensitive.
-# Omitted: any path.
-# Type: array of strings, each starting with "/", with no "?" or "#".
-# Refused: [].
-# paths = ["/v1/messages"]
+# Required. Type: string, "allow" | "block" | "splice".
+# "splice": relayed undecrypted, for a client that pins its certificate or
+# cannot take the workload's CA, or a host that speaks something other than
+# HTTP/1.1 on 443. Its method and path are "*" and its host is not "*".
+# Refused: an "allow" under tls = "splice"; any rule at or under a spliced
+# host but a block of every method and path.
+# action = "allow"
 
-# A [[network.credential]] block whose material the workload's broker attaches
-# to this host's requests. Type: string.
-# Refused: a name no block declares; a credential on a wildcard host.
+# A block's answer. Type: integer, a 2xx, 4xx or 5xx. Default: 403.
+# Refused: on an allow or a splice.
+# status = 403
+
+# A [[network.credential]] block whose key the workload's broker attaches to
+# the requests this rule decides. Type: string.
+# Refused: on anything but an allow; on a "*." or "*" host; a name no block
+# declares; two credentials for one host.
 # credential = "example-api"
 
-# Also refused: an entry that omits methods or paths when another entry
-# matches the same host; a wildcard entry that leaves an apex in hosts with no
-# rules ("*.example.com" beside hosts = ["example.com"] and no entry for the
-# apex); tls = "splice" written beside any entry; a host also spliced.
+# Why the rule exists. Never sent to the inspector. Type: string.
+# Required on a splice, optional otherwise.
+# reason = "the client verifies a signed log, not the CA chain"
 
 [[network.credential]]
 
-# Material the broker attaches to requests for a host whose policy entry names
+# Material the broker attaches to the requests decided by a rule that names
 # it. The workload holds only a placeholder. The real key is sealed with
 # `workloadctl secret create broker/<workload>/<name>`.
-# Refused: a block that no policy entry selects.
+# Refused: a block that no rule names.
 # See: 06-networking.md "Keeping API keys out of the workload";
 #      07-secrets.md "Credentials for the broker"
 
@@ -937,17 +938,17 @@
 # own, it cannot reach the host's loopback or main address, and it cannot
 # resolve ".local" names.
 # A VM is filtered by default, and a filtered VM must name somewhere to go
-# (hosts, [[vm.network.allow]] or [[vm.network.policy]]) or set
-# egress = "open"; validate refuses one that names nothing, including a VM
+# (a rule that allows or splices, a [[vm.network.allow]], or an allow
+# `default`) or set egress = "open"; validate refuses one that names nothing, including a VM
 # with no [vm.network] at all.
 # See: 06-networking.md "Choosing a stance for a VM"; 05-vms.md "The guest's network"
 
 # "filtered": everything the VM sends is dropped except ports 80 and 443
-# through its inspector (hosts, policy) and [[vm.network.allow]] destinations.
+# through its inspector (rules and `default`) and [[vm.network.allow]]
+# destinations.
 # "open": no filtering, and DNS goes to the host's resolver.
 # Type: string, "filtered" | "open". Default: "filtered".
-# Refused with egress = "open": hosts, tls, tls_reason and the internal,
-# splice and policy tables.
+# Refused with egress = "open": rule, default, tls, tls_reason and internal.
 # egress = "filtered"
 
 # Attaches the VM to a host bridge you created and allowed in
@@ -976,15 +977,14 @@
 # answered by its own responder and never leave the host; an open VM's go to
 # the host's resolver. "none": the guest has no resolver at all.
 # Type: string, "host" | "none". Default: "host".
-# Refused: "none" on a filtered VM with hosts, internal, splice or policy
-# entries, or an allow entry written by name. validate warns about "none" on
+# Refused: "none" on a filtered VM with any rule or internal entry, or an
+# allow entry written by name. validate warns about "none" on
 # any filtered VM. A container has no such key.
 # See: 06-networking.md "DNS under filtering"
 # resolver = "host"
 
-# As [network].hosts. validate also warns about a wildcard under a domain
-# where anyone can register a name ("*.github.io").
-# hosts = ["fedoraproject.org", "*.fedoraproject.org"]
+# As [network].default.
+# default = { action = "block" }
 
 # As [network].tls, except that the default is always "inspect". The guest
 # trusts the workload's CA through its cloud-init seed.
@@ -1013,21 +1013,16 @@
 # host = "git.internal"
 # reason = "the LAN forge, over HTTPS"
 
-[[vm.network.splice]]
+[[vm.network.rule]]
 
-# As [[network.splice]]. Accepted, and changes nothing, under tls = "splice".
-# Also refused: a wildcard entry that leaves an apex in hosts inspected.
+# As [[network.rule]]: method, host, path, action, status, credential,
+# reason. validate also warns about an allow or splice under a domain where
+# anyone can register a name ("*.github.io").
+# method = "*"
 # host = "sum.golang.org"
+# path = "*"
+# action = "splice"
 # reason = "the client verifies a signed log, not the CA chain"
-
-[[vm.network.policy]]
-
-# As [[network.policy]]: host, methods, paths, credential. Refused under
-# tls = "splice" and egress = "open".
-# host = "api.example.com"
-# methods = ["POST"]
-# paths = ["/v1/messages"]
-# credential = "example-api"
 
 [[vm.network.credential]]
 

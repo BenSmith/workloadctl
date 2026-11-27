@@ -149,8 +149,12 @@ class TestDocTomlBlocks(unittest.TestCase):
                 )
 
     def test_every_name_is_in_the_schema_reference(self):
+        # An ADR's blocks are the schema as it stood when the decision was
+        # made; a later ADR supersedes it rather than editing it.
         for path, line, text in _blocks():
             rel = _rel(path)
+            if rel.startswith("docs/adr/"):
+                continue
             keys, tables = _names(text)
             with self.subTest(block=f"{rel}:{line}"):
                 self.assertEqual(

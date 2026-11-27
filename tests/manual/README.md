@@ -116,8 +116,8 @@ keeps one workload's caller out of the other's credential. Both refusals are
 **The arms cover the shapes a generated config has to express.** One arm takes
 the default auth convention (`x-api-key`) and the other overrides it
 (`Authorization: Bearer`), so one run covers both `[[vm.network.credential]]`
-keys. Both split one host's rules across two policy entries with one
-credential — `/v1/*` for GET, `/v2/*` for POST — the ordinary way to write a policy,
+keys. Both split one host's rules across two rules with one credential —
+GET `/v1/*` and POST `/v2/*` — the ordinary way to vary methods by path,
 which has to collapse to one `--host` on the broker's command line because the
 broker refuses a repeated host.
 
@@ -216,14 +216,14 @@ because the branch that matters here only runs on a KVM host and only when
 something is already wrong.
 
 **Two guests, differing in one config line.** The `plain` arm is filtered with
-no `hosts`, so nothing is allowlisted and every dial to 80/443 is DNAT'd onto
-the listener and dropped there — the redirect's own claim, isolated from any
-question about what policy then says. The `hosts` arm is the allowed path: a
-dial to an allowlisted name is forwarded (cleartext) or spliced (TLS) and comes
-back 200. Nothing else in the rig walks the inspector's *upstream* leg, so
-without that arm the forward and splice code paths never execute under SELinux
-at all. The single-line difference between the arms is what makes a failure
-attributable to one half or the other.
+no rule, so nothing is allowed and every dial to 80/443 is DNAT'd onto the
+listener and dropped there — the redirect's own claim, isolated from any
+question about what the rules then say. The `hosts` arm is the allowed path:
+one allow rule, and a dial to that name comes back 200 over both planes.
+Nothing else in the rig walks the inspector's *upstream* leg, so without that
+arm its upstream code paths never execute under SELinux at all. The one table
+the arms differ by is what makes a failure attributable to one half or the
+other.
 
 **The negative half is the guest's.** The plain arm also dials
 `192.0.2.1:3128` and asserts nothing answers, then sets `https_proxy` to that
@@ -571,9 +571,9 @@ sudo python3 tests/manual/container_egress_rig.py --keep   # leave them running
 ```
 
 **The ladder is walked on one workload, not built three times.** No
-`[network]` egress key, then `hosts` only (spliced, no CA), then a
-`[[network.policy]]` entry (refused until `ca_delivery` is stated, then
-terminating) are three states of one file with a `workloadctl recreate` between
+`[network]` egress key, then splice rules only (spliced, no CA), then an
+allow rule (refused until `ca_delivery` is stated, then terminating) are
+three states of one file with a `workloadctl recreate` between
 them. Three separately-enabled workloads would each prove their own end state
 and say nothing about the *transition*, which is where a silently-gained CA
 requirement would hide. It also settles the apply question by exercising it:
@@ -632,7 +632,7 @@ on the far side of a veth is one: the packet is built, the routing lookup
 succeeds, and it arrives at the nftables hook under test. An uplink would add
 an ISP to the measurement rather than removing a doubt from it. The
 discriminating probe is the *denied* one — a second name at the **same
-address** that is not in `hosts`, so a refusal for it can only have come from
+address** that no rule names, so a refusal for it can only have come from
 the inspector reading the name.
 
 **A moved `[[network.allow]]` address** needs two stub origins with different
@@ -650,7 +650,7 @@ workloadctl delivers, so Node trusts the CA and the row would pass having
 measured nothing. Go reads `SSL_CERT_FILE` too. A JVM reads none of the five;
 its anchors are `cacerts` inside the image. The refused-handshake message it
 gets names both remedies — re-seeding a VM, and a container image's own trust
-store or `[[network.splice]]`.
+store or a splice rule.
 
 **The origins live in a network namespace behind a veth, and that is
 load-bearing.** An address on a dummy link is *local*, and
@@ -694,7 +694,7 @@ cgroup, which a container is never in — so a container's queries survive only
 through `oif lo`. A loopback stub (127.0.0.53) resolves fine; a LAN resolver is
 a workload-uid socket to a routable address on port 53 that no rule accepts,
 and the container then resolves **nothing**, including the hostnames its own
-`hosts` allowlist names. A host using the resolved stub passes through the
+rules name. A host using the resolved stub passes through the
 `oif lo` accept without anyone choosing it, so the row stands up a routable
 resolver on the far side of the veth rather than relying on the host's.
 

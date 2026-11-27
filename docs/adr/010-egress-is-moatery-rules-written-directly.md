@@ -11,7 +11,7 @@ The mechanism those records describe is unchanged.
 moatery's inspector decides each request by ranked rules: every rule
 names a method, a host and a path, and the most specific rule that
 matches decides
-([POLICY.md](https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md)).
+([moatery's policy document](https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md)).
 It reads no host list, no splice list and no per-host policy entries.
 workloadctl's configs were written in those three, and none was in use
 on any host.
@@ -37,7 +37,7 @@ on any host.
   reachable.
 - **The document names the broker's credential id.** A rule's
   `credential` renders as the seal name the broker's `--host` carries
-  (`lib/broker_config.py`, `broker_credential`), so the credential the
+  (`lib/credential_entries.py`, `broker_credential`), so the credential the
   inspector asks for is the one the broker holds.
 - **A container's tls follows from its rules.** With no `tls` written,
   a container is spliced when every rule is a splice or a whole-host

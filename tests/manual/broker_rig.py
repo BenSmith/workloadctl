@@ -623,12 +623,9 @@ def toml_for(arm):
     lines += [
         "",
         # TWO RULES FOR ONE HOST, sharing one credential, which is the
-        # ordinary way to vary methods by path -- and which rendered the host's
-        # broker table TWICE until the render collapsed on the host. TOML
-        # refuses a table declared twice, so the broker exited at start and
-        # every brokered request 502'd, on a config `validate` had just called
-        # clean. Written here on purpose: the shape is only covered on hardware
-        # if a rig actually deploys it.
+        # ordinary way to vary methods by path. The broker takes one table per
+        # host, so the render must collapse them. Written here on purpose: the
+        # shape is only covered on hardware if a rig actually deploys it.
         "[[vm.network.rule]]",
         'method     = "GET"',
         f'host       = "{PROVIDER}"',

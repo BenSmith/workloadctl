@@ -37,10 +37,11 @@ user = "fedora"
 # mirrors whose addresses are neither stable nor enumerable.
 #
 # Once you know what the guest actually talks to, tighten it. The allowlist
-# is for the destinations hostname policy cannot carry — ssh, a database, an
-# NTP peer — and each entry carries the reason it skips inspection. Ports 80
-# and 443 are refused there: they are redirected into the inspector before the
-# filter chain consults the list, so name those hosts in `hosts` instead:
+# is for the destinations the inspector's rules cannot carry — ssh, a
+# database, an NTP peer — and each entry carries the reason it skips
+# inspection. Ports 80 and 443 are refused there: they are redirected into the
+# inspector before the filter chain consults the list, so write a
+# [[vm.network.rule]] for those hosts instead:
 #
 #   egress = "filtered"
 #

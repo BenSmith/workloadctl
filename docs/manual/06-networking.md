@@ -44,11 +44,15 @@ else needs an address-level `allow` entry:
 ```toml
 [vm.network]
 egress = "filtered"
-hosts  = ["fedoraproject.org", "*.fedoraproject.org"]
+rule = [
+  { method = "*", host = "fedoraproject.org",   path = "*", action = "allow" },
+  { method = "*", host = "*.fedoraproject.org", path = "*", action = "allow" },
+]
 ```
 
-A filtered VM has to name somewhere it may go: at least one `hosts` pattern,
-`allow` entry or `policy` entry. A filtered VM that names nothing, including
+A filtered VM has to name somewhere it may go: at least one rule that allows or
+splices, an `allow` entry, or `default = { action = "allow" }`. A filtered
+VM that names nothing, including
 a VM with no `[vm.network]` section at all, fails validation instead of
 booting into a network where nothing answers. So every VM's TOML states its
 stance, one way or the other.
@@ -63,8 +67,8 @@ egress = "open"
 An open VM's traffic is neither filtered nor inspected, and its DNS queries
 go to the host's resolver. It is still not on your network: passt keeps it
 off the host's loopback and gives it no address of its own (see
-[chapter 5](05-vms.md)). `hosts`, `policy`, `internal`, `splice` and `tls`
-are refused under `open`, because nothing would read them.
+[chapter 5](05-vms.md)). `rule`, `default`, `internal`, `tls` and
+`tls_reason` are refused under `open`, because nothing would read them.
 
 **Bridged** attaches the VM to a host bridge you provide, giving it a real
 address on that LAN:
@@ -99,9 +103,10 @@ A container has no `egress` key, and writing one does nothing. A container
 is filtered when its `[network]` section names what it may reach, with any
 one of three triggers:
 
-- `hosts`, the host names it may reach over HTTP and HTTPS;
+- a `[[network.rule]]` table, which decides requests over HTTP and HTTPS by
+  host, method and path;
 - a `[[network.allow]]` entry, a destination on some other port;
-- a `[[network.policy]]` entry, the methods and paths it may use on a host.
+- a `default`, which decides the HTTP and HTTPS requests no rule matches.
 
 A container with none of them is not filtered, and its units are exactly
 what they would be if this chapter did not exist.
@@ -110,7 +115,7 @@ Once any trigger is present, the container is under the same default deny as
 a filtered VM, and this is the part that surprises people. Filtering does not
 police ports 80 and 443 and leave the rest alone. What gets through is
 connections to 80 and 443, which go to the workload's inspector and are
-decided by `hosts` and `policy`; each `allow` destination; the workload's own
+decided by its rules; each `allow` destination; the workload's own
 DNS and management traffic on the host's loopback; and replies on
 connections already accepted.
 
@@ -134,8 +139,7 @@ each container's unit starts with `workload-image-fetch`, which downloads
 the image as a throwaway system identity of its own, outside the
 workload's filter, and loads it into the workload's store. `podman run`
 then runs with `--pull=never`. `update` fetches the same way. The
-workload's own code never gets a route to a registry, and nothing goes in
-`hosts` for it.
+workload's own code never gets a route to a registry, and it needs no rule.
 
 `pull` keeps its meaning. `"missing"` fetches only when the store lacks the
 image. `"newer"` and `"always"` ask the registry at every start, and
@@ -164,21 +168,21 @@ defaults:
 | | VM | Container |
 |---|---|---|
 | Section | `[vm.network]` | `[network]` |
-| Filtering on | `egress = "filtered"`, the default | any of `hosts`, `allow`, `policy` |
+| Filtering on | `egress = "filtered"`, the default | any `rule`, `allow` or `default` |
+| HTTP and HTTPS | `[[vm.network.rule]]` and `default` | `[[network.rule]]` and `default` |
 | Other ports | `[[vm.network.allow]]`, with `address = "<addr>:<port>"` or `"<name>:<port>"` | `[[network.allow]]`, with `address` or `host`, and `port` |
 | Internal names | `[[vm.network.internal]]` | `[[network.internal]]` |
-| Spliced hosts | `[[vm.network.splice]]` | `[[network.splice]]` |
-| Methods and paths | `[[vm.network.policy]]` | `[[network.policy]]` |
 | Credentials | `[[vm.network.credential]]` | `[[network.credential]]` |
-| `tls` when unset | `"inspect"` | `"splice"` with no policy entries, `"inspect"` with any |
+| `tls` when unset | `"inspect"` | `"splice"` when no request needs reading, `"inspect"` otherwise |
 | Trusting the CA | the cloud-init seed | `ca_delivery` |
 | Resolver | `resolver = "host"` or `"none"` | no key |
 
-The rest of this chapter uses the short names (`hosts`, `allow`, `policy`
+The rest of this chapter uses the short names (`rule`, `allow`, `default`
 and so on) and gives examples in both spellings.
 
-Write every scalar in the section (`egress`, `hosts`, `tls`, `ca_delivery`
-and the rest) above the first `[[...]]` table. The first array-of-tables
+Write every key in the section that is not a `[[...]]` table (`egress`,
+`default`, `tls`, `ca_delivery` and the rest) above the first `[[...]]`
+table. The first array-of-tables
 header ends the section, so a scalar written below it belongs to that table
 entry instead. TOML accepts the file without complaint, and you cannot fix it
 by opening the section again further down, because TOML forbids declaring a
@@ -199,30 +203,59 @@ unset to get out. Don't set `http_proxy` or `https_proxy` in a guest or an
 image either: no proxy listens anywhere, so a client that honours them fails
 while the ones that ignore them work.
 
-`hosts` lists the names:
+The inspector decides by rules. Each one names a method, a host and a path,
+and says what happens to a request that matches all three:
 
 ```toml
-[network]
-hosts = ["pypi.org", "files.pythonhosted.org"]
+[[vm.network.rule]]
+method = "*"
+host   = "pypi.org"
+path   = "*"
+action = "allow"
+
+[[vm.network.rule]]
+method = "*"
+host   = "files.pythonhosted.org"
+path   = "*"
+action = "allow"
 ```
 
-Each entry is an fnmatch pattern matched against the host name alone. A
-scheme, a path or a port in an entry is an error, and so is `*` on its own,
-which would filter nothing while looking configured. For a VM, say
-`egress = "open"` instead; for a container, remove the triggers.
+All four keys are required, and `*` means any. `action` is one of three:
 
-`*.example.com` does not cover `example.com`. The wildcard needs a label
-before the dot, so list the apex as well when you want both:
+- `allow`: the request goes to the origin, and the origin answers it.
+- `block`: the inspector answers it with `status`, 403 unless you give
+  another, and nothing is sent. A `status = 202` stops telemetry quietly:
+  the client is told its data arrived, so it does not retry.
+- `splice`: the connection is passed through undecrypted (see
+  [Terminating or splicing TLS](#terminating-or-splicing-tls)).
+
+A workload with many hosts can write the same key inline, one rule to a
+line, above the section's first `[[...]]` table. A file uses one form or the
+other, since TOML does not allow both:
 
 ```toml
 [vm.network]
-hosts = ["fedoraproject.org", "*.fedoraproject.org"]
+rule = [
+  { method = "*", host = "pypi.org",               path = "*", action = "allow" },
+  { method = "*", host = "files.pythonhosted.org", path = "*", action = "allow" },
+]
 ```
 
-An apex the wildcard missed gets the same 403 as a host nobody listed, so it
-reads as a policy decision rather than as a pattern that stopped short.
+A request no rule matches is decided by `default`, which is
+`{ action = "block" }` unless you write otherwise. A `block` default may
+give a `status`. `default = { action = "allow" }` allows every request on
+80 and 443 that no rule blocks, which makes the rules a list of
+exceptions; every other port stays under the default deny.
 
-Be careful with a wildcard under a domain where anyone can register a name,
+A host is a name, `*.` and a name, or `*` alone. `*.example.com` matches
+every name under `example.com` at any depth, but not `example.com` itself,
+so write a rule for the apex as well when you want both. An apex the
+pattern missed is decided by `default`, so under a block default it gets
+the same 403 as a host no rule names. Any other wildcard is an error, and
+so is a scheme, a port or a path in a host. Names are matched without
+regard to case.
+
+Be careful with a pattern under a domain where anyone can register a name,
 such as `*.github.io` or `*.pages.dev`. The workload picks the label, the
 pattern authorises it, and the name is looked up through a nameserver
 someone else runs. `validate` warns about such a pattern on a VM. Name the
@@ -278,8 +311,8 @@ as one entry per port or address.
 
 Ports 80 and 443 are refused in `allow`. Those connections are redirected to
 the inspector before `allow` is consulted, so the entry could never match
-while the file read as though the destination skipped inspection. Name such
-hosts in `hosts`. An entry may not point into the inspector's own address
+while the file read as though the destination skipped inspection. Write a
+rule for such a host. An entry may not point into the inspector's own address
 ranges (198.18.0.0/16 and 2001:2::/48) either.
 
 A name in `allow` is resolved on the host when the workload starts, and every
@@ -311,8 +344,10 @@ given is never dialled.
 
 Two consequences follow. An unlisted name still resolves: the workload always
 gets an address, always connects, and learns the answer from the inspector's
-refusal. (The responder notes each lookup for a name on no list, which shows
-up in the counters as an unlisted query.) And a name used on any other port
+refusal. (The responder notes each lookup for a name no rule names, which
+shows up in the counters as an unlisted query. Under an allow `default`
+that is every name the workload reaches on `default` alone, so the count
+says little there.) And a name used on any other port
 needs an `allow` entry written by name. The responder answers those names
 from the addresses the entry was armed with; without the entry, the
 synthesised answer sends the connection to an inspector that does not serve
@@ -352,8 +387,8 @@ LAN's ordinary DNS, and use that name in the policy.
 almost never what you want. A guest that cannot resolve can dial only
 addresses, and an address reaches the inspector with no name to match, so
 every name-based destination fails while the workload starts cleanly.
-`validate` rejects it beside `hosts`, `internal`, `splice`, `policy` or an
-`allow` entry written by name, and warns even in the one case that works, a
+`validate` rejects it beside a `rule`, an `internal` entry or an `allow`
+entry written by name, and warns even in the one case that works, a
 workload whose destinations are all `allow` entries by address. It is not
 what keeps DNS from carrying data out; the responder already does that.
 
@@ -366,8 +401,8 @@ Under **inspect**, the inspector terminates the connection. It completes the
 workload's TLS handshake itself, with a certificate for the requested name
 signed by a CA that belongs to this workload alone, and opens its own
 connection to the origin, verified against the host's trust store. It then
-checks every request inside the session by its `Host` header, and by method
-and path where `policy` says so, the same way it checks plain HTTP. A request
+decides every request inside the session by the rules, on its `Host` header,
+method and path, the same way it decides plain HTTP. A request
 naming a different host from the one the session was opened for is answered
 421, and a well-behaved client retries it on a connection of its own.
 
@@ -382,42 +417,66 @@ Nothing is decrypted and no CA is involved. The name is checked once, at the
 start of a connection whose contents nobody sees, and a refusal is a closed
 connection the client cannot tell from the host being down.
 
-A VM's `tls` is `"inspect"` unless you set it. A container's depends on its
-`policy` entries: with none it is `"splice"`, and with any it is
-`"inspect"`, because method and path rules need the request decrypted. You
-may set it either way; `tls = "inspect"` on a container without policy
-entries is allowed. Since a container's mode can be computed, its file may
-not say which one is running; `doctor` and `egress` report the mode in force.
+A VM's `tls` is `"inspect"` unless you set it. A container's follows from
+its rules. It is `"splice"` when no request needs reading: every rule is a
+`splice`, or a `block` of every method and path with no `status`, and
+`default` is a block with no `status`. Each of those is decided from the
+name alone, before any request. Anything else, an `allow` included, needs
+the request decrypted, and the container is `"inspect"`. You may set it
+either way. Since a container's mode can be computed, its file may not say
+which one is running; `doctor` and `egress` report the mode in force.
 
 Writing `tls = "splice"` explicitly needs `tls_reason` beside it, because it
-gives up per-request checking for every host the workload reaches:
+gives up per-request checking for every host the workload reaches. Under it
+every rule is a `splice` or a whole-host `block`; an `allow` is refused,
+with the suggestion to write `splice`, so that each rule says what the
+record will show:
 
 ```toml
 [vm.network]
 egress     = "filtered"
-hosts      = ["updates.example.com"]
 tls        = "splice"
 tls_reason = "appliance image; its trust store cannot be changed"
+
+[[vm.network.rule]]
+method = "*"
+host   = "updates.example.com"
+path   = "*"
+action = "splice"
+reason = "the appliance's update server"
 ```
 
-A container that reaches splice by having no `policy` entries needs no reason,
-since nothing narrower was given up. `tls_reason` without an explicit
+A container whose rules put it on splice needs no `tls_reason`, since
+nothing narrower was given up. `tls_reason` without an explicit
 `tls = "splice"` is an error on both substrates.
 
-Usually one host is the problem, and a `splice` entry exempts just that
-host while the rest stay terminated:
+Usually one host is the problem, and a `splice` rule exempts just that host
+while the rest stay terminated:
 
 ```toml
-[[vm.network.splice]]
+[[vm.network.rule]]
+method = "*"
 host   = "sum.golang.org"
+path   = "*"
+action = "splice"
 reason = "client verifies a signed log, not the chain; cannot take our CA"
 ```
 
-`host` is a pattern like the ones in `hosts`, with the same apex rule, and it
-must match a `hosts` pattern; an entry that matches nothing is an error. A
-host may not be both spliced and named in `policy`, since its method and path
-rules could never run. On a container whose mode is already splice, a
-`splice` entry is an error, because it exempts nothing.
+A splice's method and path are `*`, and its host is never `*` alone, which
+is what `tls = "splice"` says. It needs a `reason`, like an `allow` entry;
+the reason stays in the file and is not sent to the inspector. Since only
+the name is seen, no other rule may have a host at or under a spliced one,
+except a `block` of every method and path, which refuses that one name:
+beside a splice of `*.example.com`, a block of `ads.example.com` is
+accepted and an allow of `api.example.com` is refused.
+
+A spliced name is checked once, in the TLS hello, and the `Host` inside is
+never read. Never splice a name on a shared front, such as a CDN that routes
+by `Host`, or a pattern over a provider's shared domain: either lets the
+workload reach every other site behind it. A hello offering encrypted client
+hello (ECH) is refused on a spliced connection, so a Chromium-based client,
+which offers it by default, fails against a spliced host until ECH is
+turned off or the host is terminated.
 
 ### Trusting the workload's CA
 
@@ -469,17 +528,21 @@ inspect:
 
 ```toml
 [network]
-hosts         = ["*.example.org"]
-tls           = "inspect"
 ca_delivery   = "mount"
 ca_mount_path = "/etc/pki/workload-ca/ca.crt"
+
+[[network.rule]]
+method = "*"
+host   = "*.example.org"
+path   = "*"
+action = "allow"
 ```
 
 `ca_delivery` states a route; nothing checks the image. A wrong value
 validates, starts and reports healthy, then fails on the first HTTPS request
 with a certificate error inside the container. A statically linked binary
 with its own root store ignores all five variables, and needs `"mount"` with
-an entrypoint, a `splice` entry, or no `policy` at all.
+an entrypoint, or a `splice` rule for each host it reaches.
 
 ### What termination cannot carry
 
@@ -502,7 +565,7 @@ Some hosts cannot be terminated, and each shows a distinct symptom:
   There is no setting for HTTP/2: splice the host.
 
 `diagnose` lists the hosts whose connections were closed for not speaking
-HTTP, which is the list of hosts that need a `splice` entry. Whether a host
+HTTP, which is the list of hosts that need a `splice` rule. Whether a host
 speaks HTTP over 443 can only be learned from a connection.
 
 ### What the origin receives
@@ -535,9 +598,11 @@ A name that is supposed to resolve into private space, such as the site's own
 forge, goes in `internal` with the reason it may:
 
 ```toml
-[vm.network]
-egress = "filtered"
-hosts  = ["git.example.internal"]
+[[vm.network.rule]]
+method = "*"
+host   = "git.example.internal"
+path   = "*"
+action = "allow"
 
 [[vm.network.internal]]
 host   = "git.example.internal"
@@ -546,8 +611,8 @@ reason = "the site's forge; on the LAN by design"
 
 Without the entry, the workload gets a 502 for that host, and the record
 gives the reason as `internal destination`. With it, the host stays
-inspected and its `policy` still applies; only the address check is waived.
-The entry must name a host that `hosts` or a `policy` entry already allows,
+inspected and its rules still apply; only the address check is waived.
+The entry must name a host some rule, or an allow `default`, could allow,
 or it is an error. It applies under splice too, since a spliced connection
 still has the inspector's own connection to the origin.
 
@@ -563,90 +628,99 @@ another port, such as git over SSH to the same forge, is an `allow` entry;
 
 ## Methods and paths
 
-`hosts` says which hosts a workload may reach. A `policy` entry says what it
-may ask one of them for: the methods and paths of each request inside an
-inspected session.
+A rule's method and path narrow it to some of the requests to its host:
 
 ```toml
-[[vm.network.policy]]
-host    = "registry.example.com"
-methods = ["GET", "HEAD"]
-paths   = ["/v2/*", "/token"]
+[[vm.network.rule]]
+method = "GET"
+host   = "registry.example.com"
+path   = "/v2/*"
+action = "allow"
+
+[[vm.network.rule]]
+method = "GET"
+host   = "registry.example.com"
+path   = "/token"
+action = "allow"
 ```
 
-`host` is a pattern like a `hosts` entry. `methods` are HTTP method names,
-compared in upper case, and `paths` are fnmatch patterns matched against the
-request's path. Within one entry the two are a cross product: two methods and
-two paths permit all four combinations. To vary the methods by path, repeat
-the host, one entry per rule:
+A rule takes one method, so `HEAD` beside `GET` is a rule of its own.
+`method` is an HTTP method name, compared in upper case, or `*`. A method
+that is not a registered HTTP method is an error rather than a rule that
+never matches, and `CONNECT` and `PRI` are refused by name.
+
+`path` is one of three:
+
+- an exact path, `/token`;
+- a prefix ending `/*`, which matches the prefix and everything under it:
+  `/v2/*` matches `/v2` and `/v2/library/tags`, not `/v2x`;
+- `*` alone, any path. `/*` is refused, since `*` says it.
+
+A `*` anywhere else is an error: `/repos/*/pulls` is written as a rule for
+`/repos/*` with blocks under it. The query is never matched, so
+`/v1/messages` also matches `/v1/messages?stream=true`, and a path carrying
+`?` or `#` is an error. Paths are case-sensitive: `/V1/messages` does not
+match `/v1/*`. A request's path is compared after dot segments and doubled
+slashes are resolved, so a rule must already be written that way: `/a/./b`
+and `/a//b` are refused, each with the form to write.
+
+Anything but a `splice` or a block of every method and path needs the
+request decrypted. Such a rule is refused under an explicit
+`tls = "splice"`, and on a container it moves the workload to inspect and
+makes `ca_delivery` required; `validate` will not accept the file until you
+set it.
+
+### How rules rank
+
+The most specific rule that matches a request decides it, and the order of
+the file never matters. Rules are compared by host first, then path, then
+method:
+
+1. host: a name beats a `*.` pattern, a longer pattern beats a shorter, and
+   `*` is last;
+2. path: an exact path beats a prefix, a longer prefix beats a shorter, and
+   `*` is last;
+3. method: a named method beats `*`.
+
+Two rules that match one request never rank level, and two rules with the
+same method, host and path are an error. A request no rule matches takes
+`default`.
+
+So a narrower rule carves an exception out of a wider one:
 
 ```toml
-[[network.policy]]
-host    = "api.example.com"
-methods = ["POST"]
-paths   = ["/v1/messages"]
+[[vm.network.rule]]
+method = "*"
+host   = "api.example.com"
+path   = "*"
+action = "allow"
 
-[[network.policy]]
-host    = "api.example.com"
-methods = ["GET"]
-paths   = ["/v1/models", "/v1/models/*"]
+[[vm.network.rule]]
+method = "*"
+host   = "api.example.com"
+path   = "/admin/*"
+action = "block"
 ```
 
-An omitted `methods` means any method, and an omitted `paths` any path. An
-empty list is an error, since it would permit nothing at all. `paths` matches
-the path alone, so `/v1/messages` also permits `/v1/messages?stream=true`, and
-a pattern carrying `?` or `#` is an error. Host names and methods are matched
-without regard to case, but paths are case-sensitive: `/V1/messages` does
-not match `/v1/*`. A method that is not a registered HTTP method is an error
-rather than a rule that never matches, and `CONNECT` and `PRI` are refused by
-name.
+Host comes first, and this is the ranking to get right. Beside a rule
+allowing every request to `api.example.com`, a block of `/admin/*` on
+`*.example.com` never reaches `api.example.com`, because the name beats the
+pattern. Write the block on the name. A request that none of a name's own
+rules match falls to the patterns, then to `*`, then to `default`.
 
-`policy` needs the request decrypted, so it is refused under an explicit
-`tls = "splice"`, and on a VM it also needs `egress = "filtered"`. On a
-container, the first `policy` entry moves the workload to inspect and makes
-`ca_delivery` required; `validate` will not accept the file until you set it.
-
-### How entries combine
-
-A host that any `policy` entry matches is governed by those entries alone,
-and `hosts` adds nothing to it. This is the rule to get right. If `hosts`
-also applied, a wildcard written for some other reason, such as
-`*.example.com` for git over HTTPS, would grant any method on any path to
-every host it covers, including one you had restricted, and the change that
-added it would look like it only added access. A host no entry matches is
-allowed by `hosts` with no method or path limit.
-
-A `policy` entry allows its own host, so a host named there need not also be
-in `hosts`, and a workload may be written with `policy` entries alone.
-
-Entries combine by union, so their order in the file never matters: a request
-is permitted if any entry matching its host permits both its method and its
-path. There is no way to subtract. A narrower entry cannot carve an exception
-out of a wider one, and a specific entry does not override a general one:
-`*.example.com` and `api.example.com` both govern `api.example.com`. If a host
-needs a hole punched in it, the wide entry is the one to change.
-
-Where more than one entry matches a host, every one of them must state both
-`methods` and `paths`. Otherwise one entry with `paths` omitted would permit
-every path and quietly undo every sibling you narrowed, so `validate` refuses
-it. Overlap is judged by pattern, not by identical `host` strings.
-
-The apex rule bites harder here, and `validate` refuses it. `*.example.com`
-does not govern `example.com`, so with `example.com` allowed and the only
-entry naming it the wildcard below it, the apex would be inspected with no
-method or path rules at all. A `policy` entry allows its own host, so the
-usual way to write this is `hosts = ["example.com"]` beside a lone
-`*.example.com` entry. Add an entry for the apex too.
+`workloadctl rules <name> <host> <path>` shows which rule decides a request
+([Reading a filter](#reading-a-filter)). The grammar in
+full, with every refusal, is
+[moatery's policy document](https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md).
 
 ## Keeping API keys out of the workload
 
 Software in a workload sometimes needs to call an API that wants a key, and a
 workload that holds a key can leak it. The credential broker keeps the key on
 the host. The workload calls the provider by its real name, exactly as it
-would with a key; its inspector sees that the request is for a host whose
-`policy` entry names a credential, and sends the request to the workload's
-broker instead of to the provider. The broker attaches the real key and makes
-the call.
+would with a key; its inspector sees that the request is for a host a rule names with a
+`credential`, and sends it to the workload's broker instead of to the
+provider. The broker attaches the real key and makes the call.
 
 The workload has no address, no variable and no name for the broker. It
 cannot choose to use the broker or choose not to, and cannot be pointed at
@@ -665,13 +739,14 @@ sudo workloadctl secret create broker/agent-vm/anthropic
 
 `secret create` prompts for the value, or reads it from a pipe or from a file
 named with `--file`; [chapter 7](07-secrets.md) has the details. Then declare
-the credential and name it from the `policy` entry it applies to:
+the credential and name it from the rule it applies to:
 
 ```toml
-[[vm.network.policy]]
+[[vm.network.rule]]
+method     = "POST"
 host       = "api.anthropic.com"
-methods    = ["POST"]
-paths      = ["/v1/messages"]
+path       = "/v1/messages"
+action     = "allow"
 credential = "anthropic"
 
 [[vm.network.credential]]
@@ -702,10 +777,11 @@ image = "localhost/agent-sandbox:latest"
 [network]
 ca_delivery = "env"
 
-[[network.policy]]
+[[network.rule]]
+method     = "POST"
 host       = "api.example.com"
-methods    = ["POST"]
-paths      = ["/v1/chat/completions"]
+path       = "/v1/chat/completions"
+action     = "allow"
 credential = "example"
 
 [[network.credential]]
@@ -750,29 +826,43 @@ braces. A header that frames the message or is stripped on the way out
 (`Content-Length`, `Host`, `Connection` and the other hop-by-hop headers)
 cannot carry the key and is refused.
 
+### Which requests carry the key
+
+A host is brokered when any rule names it with a `credential`, and every
+allowed request to a brokered host goes through the broker. The broker
+attaches the key only to a request whose deciding rule names the
+credential. Every other allowed request to that host, by a rule without
+one, a pattern or an allow `default`, goes through the broker with no key:
+the broker strips the workload's own authorisation headers, the placeholder
+among them, so the provider sees no credential at all. A request to any
+other host never reaches the broker.
+
+Key a brokered host's rules by path. A keyed rule of every path lets the
+workload call any endpoint on the host with the real key attached,
+including one that echoes a request's headers back in its response, which
+hands the workload the key. Open the rest of the host, where it is needed,
+with rules that name no credential.
+
 ### Rules the declaration must follow
 
-A credential widens nothing. The entry's `methods` and `paths` are applied
-first, exactly as for any other host, so naming a credential changes only
-who attaches the authorisation. A brokered host needs no `allow` entry: the
+A credential widens nothing. It goes on an `allow` rule, which decides the
+same requests with or without one, so naming a credential changes only who
+attaches the authorisation. A brokered host needs no `allow` entry: the
 inspector never connects to the provider for it, so the provider's
 reachability from the workload does not matter.
 
 `validate` refuses a declaration that could not work:
 
-- A credential needs the request decrypted, so it is refused on a spliced
-  host, under `tls = "splice"`, on an open VM and on a bridged VM.
-- A credential is attached per exact host. An entry with a wildcard `host`
-  cannot select one, since the broker has no patterns and would refuse every
-  request the wildcard admitted.
-- A `credential` naming no block is an error, and so is a block no entry
-  selects. Either way, material would be sealed and loaded for a host it is
+- A credential needs the request decrypted, so it is refused on a `block`,
+  a `splice` or `default`; at or under a spliced host; under
+  `tls = "splice"`; and on an open or bridged VM.
+- A credential is attached per exact host. A rule whose host is a `*.`
+  pattern or `*` cannot carry one: a key goes only to a name you wrote.
+- The broker holds one key per host, so two rules for one host may not name
+  different credentials.
+- A `credential` naming no block is an error, and so is a block no rule
+  names. Either way, material would be sealed and loaded for a host it is
   never attached to, while the file read as though a credential were in use.
-- Where entries overlap on a host, they must not select different
-  credentials, and a brokered entry may not overlap one that selects none,
-  or a request could leave unbrokered carrying the placeholder. Adding the
-  credential to the wider entry is not the fix: that brokers everything the
-  wider entry admits. Narrow the wider entry, or make it a `hosts` pattern.
 
 ### What the broker refuses
 
@@ -848,17 +938,19 @@ the workload user.
 ### What may it do: `rules`
 
 ```bash
-sudo workloadctl rules myvm api.example.com   # what applies to one name
-sudo workloadctl rules myvm                   # every literal name in the policy
+sudo workloadctl rules myvm                       # every rule, most specific first
+sudo workloadctl rules myvm api.example.com       # the rules for one name
+sudo workloadctl rules myvm api.example.com /v1/messages --method POST
 ```
 
-`rules` reports the effective rules, which reading the TOML does not give
-you: host patterns combine, and a host any `policy` entry matches ignores
-`hosts`. It calls the same matcher the inspector does, so it cannot disagree
-with the filter. Asked about one name, it answers even for a name the file
-never mentions, which is the form for "why was this refused". Asked with no
-name, it goes through every literal host name in the policy and reports how
-many wildcard patterns it could not expand.
+`rules` reads the document through moatery's own loader and asks it the
+inspector's questions, so it cannot disagree with the filter. With no name
+it lists every rule, most specific first, then `default`. Asked about a
+name, even one the file never mentions, it lists the rules whose host
+matches and the one rule that decides every request to it, where there is
+one. Given a path as well, it reports the decision on that request and the
+rule that made it (`--method` defaults to `GET`), which is the form for
+"why was this refused".
 
 It says which document it read: the one the inspector was given at its last
 start, under `/run/workload-vm/_policy/<name>/`, or a rendering of the TOML for
@@ -870,17 +962,20 @@ as JSON.
 
 ```bash
 sudo workloadctl egress myvm -n 20             # the last 20 requests
-sudo workloadctl egress myvm --decision drop   # only what was refused
+sudo workloadctl egress myvm --decision blocked  # only what was refused
+sudo workloadctl egress myvm --rule default      # what no rule decided
 sudo workloadctl egress myvm -g --host '*.github.com'
 ```
 
 `egress` reads the inspector's per-request record: host, method, path,
-status, the address actually dialled, timing and a connection id, for allowed
-requests as well as refused ones, because what a workload sent cannot be read
-from its refusals alone. Filters select by `--decision`, `--mode`
-(`forward`, `terminate` or `splice`), `--plane` (`cleartext` or `tls`),
-`--reason`, `--host`, `--method`, `--status`, `--id` and a `--since` and
-`--until` window; `-g` groups records by connection.
+status, the rule that decided it, the address actually dialled, timing and a
+connection id, for allowed requests as well as refused ones, because what a workload sent cannot be read
+from its refusals alone. Filters select by `--decision`
+(`allowed`, `blocked` or `spliced`), `--mode` (`forward`, `terminate` or
+`splice`), `--plane` (`cleartext` or `tls`), `--rule` (the rule that decided
+a request, written as the record names it, `GET api.example.com /v1/*`, or
+`default`), `--reason`, `--host`, `--method`, `--status`, `--id` and a
+`--since` and `--until` window; `-g` groups records by connection.
 
 The record lives in `/var/log/workloadctl/egress/<name>/`, readable by root
 and the workload user only. It is not in the journal, the workload cannot read
@@ -909,10 +1004,11 @@ enforcing the policy now on disk, and that the CA it presents is the one on
 disk.
 
 It reports what the file cannot tell you: hosts whose connections were closed
-for not speaking HTTP (the `splice` list), with those named in `policy`
-counted apart; requests answered 421, split into allowed names (a client
-reusing a connection, which it retries) and unlisted ones (a workload trying
-to reach somewhere it was not given); dials to the workload's own inspector on
+for not speaking HTTP (the hosts that need a `splice` rule), with those a
+rule names counted apart, since that rule has to go; requests answered 421,
+split into names a rule names (a client reusing a connection, which it
+retries) and names no rule names (a workload trying to reach somewhere it
+was not given); dials to the workload's own inspector on
 a port it does not serve; `allow` names that now resolve elsewhere than what
 is armed; and a running packet capture. For a VM it prints the management
 address and capture group derived from the uid.
@@ -997,16 +1093,16 @@ interrupted session or a reboot leaves nothing behind. The host vantage needs
 
 The symptom usually says which layer refused. The inspector answers with a
 bare status and puts the reason in the journal and the record, so
-`sudo workloadctl egress <name> --decision drop` is the first place to look.
+`sudo workloadctl egress <name> --decision blocked` is the first place to look.
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| 403 for a host you meant to allow | the name matches no pattern (often an apex under a wildcard), or a `policy` entry governs the host and refused the method or path | `rules <name> <host>` |
-| A closed connection right after the TLS hello | under splice, an unlisted name; or the certificate ration ran out | `egress --decision drop` |
+| 403 for a host you meant to allow | no rule matches and `default` blocks (often an apex under a pattern), or a more specific rule blocks the method or path | `rules <name> <host>` |
+| A closed connection right after the TLS hello | under splice, an unlisted name; or the certificate ration ran out | `egress --decision blocked` |
 | Certificate errors inside the workload | the workload does not trust its CA: a VM provisioned before it was filtered, a custom seed, a wrong `ca_delivery`, a client with its own root store | `recreate` a VM; fix `ca_delivery`; or splice the host |
 | 502 from an allowed host | the origin is down, its certificate fails the host's trust store, it requires a client certificate, or it resolves into private space | the record names which; for private space, an `internal` entry |
-| A connection closed after the handshake on an inspected host | the client is not speaking HTTP/1.1 | a `splice` entry; `diagnose` lists the hosts |
-| The host answers its own 401 or 403 only when inspected | it offers optional client authentication | a `splice` entry |
+| A connection closed after the handshake on an inspected host | the client is not speaking HTTP/1.1 | a `splice` rule; `diagnose` lists the hosts |
+| The host answers its own 401 or 403 only when inspected | it offers optional client authentication | a `splice` rule |
 | 401 from the provider on a brokered host | the sealed key is wrong or stale, or `auth_header`/`auth_format` is wrong | re-seal the key and restart the workload; check the convention |
 | 502 on a brokered host | the broker is not running | `systemctl status workload-<name>-broker.service` |
 | A timeout to a port other than 80 or 443 | no `allow` entry, or the entry's name now resolves elsewhere | add the entry; `diagnose`, then restart |

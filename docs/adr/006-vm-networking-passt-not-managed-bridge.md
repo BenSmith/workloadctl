@@ -1,7 +1,9 @@
 # ADR 006: VM networking uses passt, not a shared managed bridge
 
 **Status:** Implemented. Supersedes
-[ADR 002](002-vm-bridge-host-level-network-config.md).
+[ADR 002](002-vm-bridge-host-level-network-config.md). The `hosts` key below
+is superseded by rules, per
+[ADR 010](010-egress-is-moatery-rules-written-directly.md).
 
 The per-workload tinyproxy this decision originally added for hostname policy has
 since been replaced by a transparent, uid-keyed egress inspector — see

@@ -1123,31 +1123,34 @@ filter](manual/06-networking.md#reading-a-filter) explains them.
 
 ### `rules`
 
-Report a filtered workload's effective egress rules.
+Report what a filtered workload's egress rules decide.
 
 ```
-sudo workloadctl rules [--json] <workload> [HOST]
+sudo workloadctl rules [--json] <workload> [HOST [PATH [--method METHOD]]]
 ```
 
 | Argument | Description |
 |---|---|
-| `HOST` | A host name to ask about. Omit it to go through every literal name in the policy |
+| `HOST` | A host name to ask about. Omit it to list every rule |
+| `PATH` | A request path on `HOST`, for the decision on one request |
+| `--method METHOD` | The request's method, with `PATH` (default: `GET`) |
 | `--json` | Print the report as JSON |
 
-`rules` calls the inspector's own matcher, so its answer is what the filter
-does, which reading the TOML is not: host patterns combine, and a host any
-`policy` entry matches is governed by those entries alone. Asked about a
-host, it answers even for a name the policy never mentions. Asked with no
-host, it reports every literal name and how many wildcard patterns it did
-not expand.
+`rules` reads the policy through moatery's own loader and asks it the
+inspector's questions, so its answer is what the filter does. With no host
+it lists every rule, most specific first, then `default`. Asked about a
+host, even one the policy never mentions, it lists the rules whose host
+matches and the rule that decides every request to it, where one does.
+With a path it reports the decision on that request: the action, the
+status, the deciding rule, and whether the broker attaches a key.
 
 It reads the policy the inspector was given at its last start,
 `/run/workload-vm/_policy/<name>/inspect.json`, or for a workload not
 started this boot renders one from the TOML, and says which. Whether the
 running inspector holds that policy is `diagnose`'s question. `--json`
-prints `workload`, `origin` (`disk` or `config`), `path`,
-`unreadable_policy_elements`, and either `query` or `literals` and
-`wildcards`. `rules` exits 1 for a workload with no inspected egress or a
+prints `workload`, `origin` (`disk` or `config`), `path`, `tls`,
+`default` and `rules`; with a host, `host`, `sole` and `credential`; and with
+a path, `request`. `rules` exits 1 for a workload with no inspected egress or a
 policy it cannot read.
 
 [↑ top](#workloadctl-command-reference)
@@ -1157,9 +1160,10 @@ policy it cannot read.
 Read a filtered workload's per-request egress record.
 
 ```
-sudo workloadctl egress [-n N] [-g] [--json] [--id ID] [--decision {forward,drop}]
+sudo workloadctl egress [-n N] [-g] [--json] [--id ID]
+                        [--decision {allowed,blocked,spliced}]
                         [--mode {forward,terminate,splice}] [--plane {cleartext,tls}]
-                        [--reason REASON] [--host PATTERN] [--method METHOD]
+                        [--reason REASON] [--rule RULE] [--host PATTERN] [--method METHOD]
                         [--status STATUS] [--since TIME] [--until TIME] <workload>
 ```
 
@@ -1169,10 +1173,11 @@ sudo workloadctl egress [-n N] [-g] [--json] [--id ID] [--decision {forward,drop
 | `-g`, `--group` | Group records by connection, showing each request's query, drop reason and upstream |
 | `--json` | Print the records as JSON |
 | `--id ID` | A connection id, as it appears in the journal |
-| `--decision` | `forward` or `drop` |
+| `--decision` | `allowed`, `blocked` or `spliced` |
 | `--mode` | `forward`, `terminate` or `splice` |
 | `--plane` | `cleartext` or `tls` |
 | `--reason REASON` | A drop reason, or an unambiguous part of one |
+| `--rule RULE` | The rule that decided a request, as the record names it: `GET api.example.com /v1/*`, or `default` |
 | `--host PATTERN` | A host, as an fnmatch pattern |
 | `--method METHOD` | An HTTP method |
 | `--status STATUS` | A response status, such as `403`, or a class, such as `4xx` |
@@ -1180,7 +1185,7 @@ sudo workloadctl egress [-n N] [-g] [--json] [--id ID] [--decision {forward,drop
 
 Every filter except the time window can be repeated. The record has one
 line per request, allowed or refused: time, connection id, decision, mode,
-host, method and path, status and duration. It lives in
+host, method and path, the deciding rule, status and duration. It lives in
 `/var/log/workloadctl/egress/<name>/`, is not in the journal and cannot be
 read by the workload. Bodies are never recorded.
 

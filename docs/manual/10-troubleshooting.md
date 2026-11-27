@@ -854,12 +854,12 @@ created with until it is recreated.
 [When a request is refused](06-networking.md#when-a-request-is-refused) is
 the place to start for a filtered workload whose requests fail: it maps
 each symptom to a cause, and `sudo workloadctl egress <name> --decision
-drop` shows what the inspector refused and why. Three failures it does not
+blocked` shows what the inspector refused and why. Three failures it does not
 cover follow.
 
 ### Web requests hang after you filter a running container
 
-Every request to ports 80 and 443 hangs after you add `hosts`, or another
+Every request to ports 80 and 443 hangs after you add a rule, or another
 filter trigger, to a running container and answer `y` at `edit`'s prompt.
 The prompt regenerates the units and restarts the container, and the
 container's unit arms the redirect to the inspector. The inspector's
