@@ -469,10 +469,16 @@ def regenerate_units(name: str, *, log_stderr: bool = False) -> None:
     `log_stderr` routes the generator's own skip/failure lines to stderr. Only
     enable's path asks for it, because there the generator's silence is the
     difference between "nothing to do" and "skipped your workload and exited 0"
-    -- and enable checks for produced artifacts immediately after. Edit and
-    recreate act on a workload that already generated once, and leave it off
-    rather than adding generator chatter to an interactive command.
+    Edit and recreate leave it off rather than adding generator chatter to an
+    interactive command.
+
+    The generator exits 0 when it skips a workload, leaving whatever units it
+    wrote last time. The main unit is the last file it writes for a workload,
+    so an unchanged mtime means this run produced nothing, and every caller
+    would otherwise apply the previous config while reporting success.
     """
+    main_unit = RUN_SYSTEMD_SYSTEM / f"workload-{name}.service"
+    before = _mtime_ns(main_unit)
     subprocess.run(
         [WORKLOAD_GENERATE_BIN, "/run/systemd/system",
          "--workload", name, "--no-start"],
@@ -480,7 +486,22 @@ def regenerate_units(name: str, *, log_stderr: bool = False) -> None:
         **({"env": {**os.environ, "WORKLOAD_GENERATE_LOG_STDERR": "1"}}
            if log_stderr else {}),
     )
+    after = _mtime_ns(main_unit)
+    if after is None or after == before:
+        error(
+            f"Error: workload-generate produced no units for '{name}'; any "
+            f"existing ones are unchanged. The usual causes are a config that "
+            f"fails 'workloadctl validate {name}' and UID-range exhaustion.",
+        )
+        raise LifecycleError(1)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+
+def _mtime_ns(path: Path):
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def generate_units(config: WorkloadConfig):
@@ -516,20 +537,6 @@ def generate_units(config: WorkloadConfig):
     info("  Generating service files...")
     regenerate_units(config.name, log_stderr=True)
 
-    # The generator always exits 0 and *skips* any workload it can't process
-    # (logging the reason above), so a produced-artifact check is how enable
-    # learns whether provisioning can proceed. The sysusers .conf is the first
-    # thing the generator writes per workload and the artifact provision_user
-    # consumes next; its absence means UID allocation failed — almost always
-    # UID-range exhaustion (the one per-workload failure preflight can't catch).
-    sysusers_file = RUN_SYSTEMD_SYSTEM / f"workload-{config.name}.conf"
-    if not sysusers_file.exists():
-        error(
-            f"Error: workload-generate produced no units for '{config.name}' "
-            f"(see the messages above; the usual cause is UID-range "
-            f"exhaustion). Workload left disabled.",
-        )
-        raise LifecycleError(1)
 
 
 def start_service(config: WorkloadConfig):

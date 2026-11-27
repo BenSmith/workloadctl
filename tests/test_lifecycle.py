@@ -1499,17 +1499,50 @@ image = "example.com/helper:latest"
 
 # ── generate_units / start_service ─────────────────────────────────────────
 
+def _generator_writes(run, name):
+    """A subprocess.run stand-in whose workload-generate writes the main unit."""
+    def fake(cmd, **kw):
+        if "workload-generate" in cmd[0]:
+            (run / f"workload-{name}.service").write_text("[Unit]\n")
+        return MagicMock(returncode=0)
+    return fake
+
+
+def _fresh_units(test):
+    """Report every regeneration as having rewritten the main unit."""
+    ticks = iter(range(1, 1_000_000))
+    test.enterContext(patch.object(provisioning, '_mtime_ns',
+                                   side_effect=lambda _p: next(ticks)))
+
+
 class TestGenerateUnits(unittest.TestCase):
+    def test_regenerate_refuses_a_skipped_workload(self):
+        """The generator skips an invalid workload and exits 0.
+
+        Its previous units stay in /run, so a caller that went on would
+        restart the old config and report success.
+        """
+        with tempfile.TemporaryDirectory() as run_d:
+            run = Path(run_d)
+            (run / "workload-test-wl.service").write_text("[Unit]\n")
+            with patch.object(provisioning, 'RUN_SYSTEMD_SYSTEM', run):
+                with patch.object(provisioning.subprocess, 'run',
+                                  return_value=MagicMock(returncode=0)) as run_mock:
+                    with redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(LifecycleError) as ctx:
+                            provisioning.regenerate_units('test-wl')
+            self.assertEqual(ctx.exception.returncode, 1)
+            self.assertIn("produced no units", err.getvalue())
+            cmds = [c.args[0] for c in run_mock.call_args_list]
+            self.assertNotIn(["systemctl", "daemon-reload"], cmds)
+
     def test_generates_reloads_and_verifies(self):
         with _cfg(_CONTAINER_TOML, 'test-wl') as cfg:
             with tempfile.TemporaryDirectory() as run_d:
                 run = Path(run_d)
-                # The produced-artifact check passes when the generator's
-                # sysusers .conf is present.
-                (run / "workload-test-wl.conf").touch()
                 with patch.object(provisioning, 'RUN_SYSTEMD_SYSTEM', run):
-                    with patch.object(provisioning.subprocess, 'run') as run_mock:
-                        run_mock.return_value = MagicMock(returncode=0)
+                    with patch.object(provisioning.subprocess, 'run',
+                                      side_effect=_generator_writes(run, 'test-wl')) as run_mock:
                         provisioning.generate_units(cfg)
             cmds = [c.args[0] for c in run_mock.call_args_list]
             self.assertTrue(any("workload-generate" in c[0] for c in cmds))
@@ -1925,6 +1958,47 @@ class TestCmdEnable(unittest.TestCase):
                         self.assertTrue(marker.exists())
                         self.assertIn("enabled and starting", buf.getvalue())
 
+    def _enable_with_generate_failing(self, *, already_enabled):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as wl_base:
+            p = Path(d)
+            (p / 'test-wl').mkdir()
+            (p / 'test-wl' / 'workload.toml').write_text(_CONTAINER_TOML)
+            with patch.object(workload_lib, 'WORKLOAD_CONFIG_DIR', p):
+                with patch.object(config_parser, 'WORKLOADS_BASE', Path(wl_base)):
+                    marker = workload_lib.workload_enabled_marker("test-wl")
+                    if already_enabled:
+                        marker.touch()
+                    with _RootBypass():
+                        with patch.object(cmd_enable.subprocess, 'run',
+                                          return_value=MagicMock(returncode=0)):
+                            with patch.object(cmd_enable, 'preflight_checks', return_value=True), \
+                                    patch.object(cmd_enable, 'run_host_setup'), \
+                                    patch.object(cmd_enable, 'apply_selinux_policy'), \
+                                    patch.object(cmd_enable, 'generate_units',
+                                                 side_effect=LifecycleError(1)), \
+                                    patch.object(cmd_enable, 'start_service') as start:
+                                buf = io.StringIO()
+                                with redirect_stdout(buf), self.assertRaises(LifecycleError):
+                                    cmd_enable.cmd_enable(_ns(workload="test-wl"), MagicMock())
+                    start.assert_not_called()
+                    return marker.exists(), buf.getvalue()
+
+    def test_generate_failure_leaves_a_new_workload_disabled(self):
+        exists, out = self._enable_with_generate_failing(already_enabled=False)
+        self.assertFalse(exists)
+        self.assertIn("left disabled", out)
+
+    def test_generate_failure_keeps_an_enabled_workload_enabled(self):
+        """A re-enable whose generation fails must not disable a running workload.
+
+        Removing the marker would say "left disabled" about a workload still
+        running on its previous units, and drop it from the next boot.
+        """
+        exists, out = self._enable_with_generate_failing(already_enabled=True)
+        self.assertTrue(exists)
+        self.assertNotIn("left disabled", out)
+        self.assertIn("unchanged", out)
+
     def test_selinux_policy_failure_exits_1_without_reprinting(self):
         # apply_selinux_policy() prints its own diagnostic and raises
         # SelinuxPolicyError; cmd_enable must exit 1 without printing a
@@ -2278,6 +2352,37 @@ class TestCmdRestart(unittest.TestCase):
 # ── cmd_recreate ─────────────────────────────────────────────────────────────
 
 class TestCmdRecreate(unittest.TestCase):
+    def setUp(self):
+        _fresh_units(self)
+
+    def test_recreate_refuses_an_invalid_config(self):
+        """An invalid config regenerates nothing, so the old units would run.
+
+        The generator skips the workload and exits 0, leaving the previous
+        units in /run. A restart onto them reports success while applying
+        none of the new config: a workload given its first [[network.rule]]
+        keeps running unfiltered.
+        """
+        toml = _CONTAINER_TOML.replace(
+            'name = "test-wl"\n', 'name = "test-wl"\nlifecycle = "bogus"\n')
+        with _cfg(toml, 'test-wl'):
+            with _RootBypass():
+                sub = MagicMock()
+                with patch.object(cmd_lifecycle.subprocess, 'run',
+                                  return_value=MagicMock(returncode=0)) as run_mock:
+                    with patch.object(cmd_lifecycle, 'get_substrate', return_value=sub):
+                        with patch.object(cmd_lifecycle, 'transfer_image'):
+                            with redirect_stdout(io.StringIO()), \
+                                    redirect_stderr(io.StringIO()) as err:
+                                with self.assertRaises(SystemExit) as cm:
+                                    cmd_lifecycle.cmd_recreate(
+                                        _ns(workload="test-wl"), MagicMock())
+                self.assertEqual(cm.exception.code, 1)
+                self.assertIn("nothing was recreated", err.getvalue())
+                sub.reprovision.assert_not_called()
+                cmds = [c.args[0] for c in run_mock.call_args_list]
+                self.assertFalse(any("workload-generate" in c[0] for c in cmds))
+
     def test_recreate_regenerates_and_calls_substrate(self):
         with _cfg(_CONTAINER_TOML, 'test-wl'):
             with _RootBypass():

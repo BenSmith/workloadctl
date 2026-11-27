@@ -32,6 +32,7 @@ import diagnose_selinux
 import cmd_diagnose         # noqa: E402
 import diagnose_battery     # noqa: E402
 import cmd_edit             # noqa: E402
+import provisioning         # noqa: E402
 import cmd_validate         # noqa: E402
 from workloadctl_core import WorkloadConfig, WorkloadManager  # noqa: E402
 
@@ -1808,6 +1809,9 @@ class CmdEditTomlTest(unittest.TestCase):
     branches."""
 
     def setUp(self):
+        ticks = iter(range(1, 1_000_000))
+        self.enterContext(mock.patch.object(provisioning, "_mtime_ns",
+                                       side_effect=lambda _p: next(ticks)))
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.object(workload_lib, "WORKLOAD_CONFIG_DIR", self.tmp))
         self.enterContext(mock.patch.object(cmd_edit, "require_root", lambda: None))
