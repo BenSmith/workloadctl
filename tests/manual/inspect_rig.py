@@ -15,10 +15,10 @@ proves neither on its own:
                                 This is the redirect's own claim, isolated from
                                 any question about what policy then says.
   hosts  filtered, one rule     the allowed path. Its dial to an allowlisted
-                                name is forwarded (cleartext) or spliced (TLS)
+                                name is forwarded (cleartext) or terminated (TLS)
                                 and comes back 200. Nothing else in this rig
                                 walks the inspector's upstream leg, so without
-                                this arm the forward and splice code paths have
+                                this arm the forward and terminate code paths have
                                 never executed under SELinux at all.
 
 The two differ in exactly one config line, which is what makes a failure
@@ -499,7 +499,7 @@ def probes():
 
     # THE ALLOWED PATH. The plain arm's allowlist is empty by construction, so
     # without this arm every event is a drop and the inspector's forward and
-    # splice legs never execute under SELinux -- the module's `create`,
+    # terminate legs never execute under SELinux -- the module's `create`,
     # `connect` and name_connect grants on those sockets go unmeasured.
     #
     # This arm is the ordinary case rather than an adversarial one: a guest
@@ -511,7 +511,7 @@ def probes():
     record(f"{p}: guest has no proxy variables either",
            r.stdout.strip() == "0", parse_probe(r))
     for label, scheme, plane in (("cleartext forward", "http", "cleartext"),
-                                 ("tls splice", "https", "tls")):
+                                 ("tls terminate", "https", "tls")):
         mark = time.strftime("%Y-%m-%d %H:%M:%S")
         time.sleep(1.2)
         r = guest(p, f"curl -sS -m 25 -o /dev/null -w '%{{http_code}}' "
@@ -620,7 +620,7 @@ def records():
         doc = None
     hit = None
     for rec in (doc or {}).get("records", []):
-        if rec.get("path") == marker and rec.get("decision") == "forward":
+        if rec.get("path") == marker and rec.get("decision") == "allowed":
             hit = rec
             break
     record(f"{allowed}: an allowed request is recorded", hit is not None,
@@ -659,7 +659,7 @@ def records():
 
     # The plain arm dialled hosts nothing allowlists, so its record must say
     # WHICH refusal that was. The guest was told nothing.
-    denied = egress(plain, "--json", "--lines", "0", "--decision", "drop")
+    denied = egress(plain, "--json", "--lines", "0", "--decision", "blocked")
     try:
         reasons = {x.get("reason")
                    for x in json.loads(denied.stdout).get("records", [])}

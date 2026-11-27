@@ -34,6 +34,19 @@ CONTAINER_NETWORK_KEYS = (
     "tls", "tls_reason", "ca_delivery", "ca_mount_path")
 
 
+def _unknown_entry_keys(table: str, item: dict, keys: tuple) -> list[str]:
+    """An entry's keys it does not take. A [network] scalar written below a
+    [[network.<table>]] header lands in that entry, not in [network]."""
+    unknown = sorted(set(item) - set(keys))
+    if not unknown:
+        return []
+    misplaced = [k for k in unknown if k in CONTAINER_NETWORK_KEYS]
+    hint = (f"; {', '.join(map(repr, misplaced))} belong in [network], "
+            f"above the first [[network.*]] table" if misplaced else "")
+    return [f"[[network.{table}]] has {', '.join(map(repr, unknown))}, which "
+            f"it does not take; its keys are {', '.join(keys)}{hint}"]
+
+
 # The alphabet a podman publish spec may contain:
 # `[[ip:]hostPort:]containerPort[/proto]` -- numeric ports and ranges, IPv4
 # dots, IPv6 in brackets, the colons and a slash for the protocol. Nothing
@@ -168,6 +181,8 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             errors.append(f"[network].allow entries are tables with `host` "
                           f"or `address`, `port` and `reason`, got {item!r}")
             continue
+        errors.extend(_unknown_entry_keys(
+            "allow", item, ("host", "address", "port", "reason")))
         host = item.get("host")
         host = host.strip() if isinstance(host, str) and host.strip() else None
         address = item.get("address")
@@ -217,6 +232,7 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             errors.append(f"[network].internal entries are tables with "
                           f"`host` and `reason`, got {item!r}")
             continue
+        errors.extend(_unknown_entry_keys("internal", item, ("host", "reason")))
         if "host" not in item:
             errors.append(f"[network].internal: entry {item!r} has no `host`")
             continue

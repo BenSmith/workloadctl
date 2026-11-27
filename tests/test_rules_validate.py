@@ -9,6 +9,7 @@ cross-references and `internal` -- it checks itself.
 import unittest
 
 from container_validate import validate_container_network
+from egress_policy import render_rules
 from vm_validate import validate_vm_network, vm_network_warnings
 
 CRED = {"name": "claude", "placeholder": "sk-placeholder",
@@ -100,6 +101,13 @@ class _Substrate:
     def test_a_splice_needs_a_reason(self):
         self.assertRefused(dict(rule=[rule(action="splice")]),
                            "is a splice with no `reason`")
+
+    def test_a_splice_of_every_host_is_refused(self):
+        # It would put the whole workload past inspection without the
+        # tls_reason that `tls = "splice"` demands.
+        self.assertRefused(
+            dict(rule=[rule(host="*", action="splice", reason="no CA")]),
+            'splices host "*", every destination')
 
     def test_an_empty_reason_is_refused(self):
         self.assertRefused(dict(rule=[rule(reason=" ")]),
@@ -195,6 +203,30 @@ class TestContainerRules(_Substrate, unittest.TestCase):
     def test_splices_alone_need_no_ca_delivery(self):
         self.assertEqual(validate_container_network(
             {"rule": [rule(action="splice", reason="no CA")]}), [])
+
+    def test_a_scalar_below_an_entry_is_refused(self):
+        # TOML puts a key written below [[network.allow]] in that entry, so
+        # the [network] scalar it was meant to be would silently not apply.
+        for table, entry in (
+                ("allow", {"host": "db.example.com", "port": 5432,
+                           "reason": "db"}),
+                ("internal", {"host": "db.example.com", "reason": "db"})):
+            with self.subTest(table=table):
+                errors = validate_container_network({
+                    "ca_delivery": "env", "rule": [rule()],
+                    table: [dict(entry, default={"action": "allow"})]})
+                self.assertTrue(any(
+                    f"[[network.{table}]] has 'default'" in e
+                    and "belong in [network]" in e for e in errors), errors)
+
+
+class TestRenderedCredential(unittest.TestCase):
+
+    def test_an_unmappable_credential_is_a_reported_error(self):
+        # drift, doctor and rules render without validating first, and
+        # report a RuntimeError; anything else is a traceback.
+        with self.assertRaises(RuntimeError):
+            render_rules("wl", {"rule": [rule(credential="my key")]})
 
 
 if __name__ == "__main__":

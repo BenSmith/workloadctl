@@ -23,13 +23,13 @@ from vm_defs import (
     parse_vm_port,
 )
 from vm_egress_validate import validate_egress
+from workload_addr import reserved_range
 
 VM_NETWORK_KEYS = (
     "bridge", "ports", "resolver", "outbound_if", "egress", "allow", "tls",
     "tls_reason", "internal", "rule", "default", "credential")
 # Refused by name below or in validate_egress, each with its remedy.
 VM_NETWORK_NAMED = ("broker", "subnet", "dns", "http2")
-from workload_addr import reserved_range
 
 
 def _registration_domain_parent(pattern: str) -> str | None:

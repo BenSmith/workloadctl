@@ -60,6 +60,11 @@ def validate_rules(net: dict, *, scalar: str, tls: str, credentials=(),
                 f"{table} {where} is a splice with no `reason`: it exempts "
                 f"the names it covers from inspection, and carries one as "
                 f"[[{scalar[1:-1]}.allow]] does")
+        if item.get("action") == "splice" and item.get("host") == "*":
+            shape_errors.append(
+                f"{table} {where} splices host \"*\", every destination; "
+                f"name the hosts to splice, or set {scalar}.tls = \"splice\" "
+                f"with a tls_reason")
         method = item.get("method")
         if isinstance(method, str) and method != "*":
             if method.upper() in POLICY_METHODS_REFUSED:

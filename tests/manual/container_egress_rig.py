@@ -119,6 +119,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1591,7 +1592,7 @@ def check_denial():
     record("the denial is in this workload's record",
            bool(rec), "no record" if not rec else rec.get("decision", ""))
     record("the record says it was dropped, and why",
-           bool(rec) and rec.get("decision") == "drop" and rec.get("reason"),
+           bool(rec) and rec.get("decision") == "blocked" and rec.get("reason"),
            json.dumps({k: rec.get(k) for k in ("decision", "reason")})
            if rec else "")
     other = [r for r in egress_records(OPEN)] if workload_uid(OPEN) else []
@@ -1625,8 +1626,12 @@ def check_internal():
 
     # Allowlisted, NOT excepted.
     text = toml_for(Arm(FILTERED, 3))
-    text = text.replace(f'hosts = ["{ALLOWED}"]',
-                        f'hosts = ["{ALLOWED}", "{LAN_HOST}"]')
+    text += "\n".join(rule_lines(LAN_HOST, "allow")) + "\n"
+    if not any(r.get("host") == LAN_HOST and r.get("action") == "allow"
+               for r in tomllib.loads(text)["network"].get("rule", [])):
+        record("the not-excepted arm allows the LAN host", False,
+               "the appended rule did not land in [network]")
+        return
     write_config(FILTERED, text)
     if cli("recreate", FILTERED, timeout=600).returncode != 0:
         record("recreate for the not-excepted arm", False, "recreate failed")
@@ -1637,7 +1642,7 @@ def check_internal():
            not ok, f"{elapsed:.1f}s  {out}")
     rec = latest_for(FILTERED, LAN_HOST)
     record("and the record names the internal destination as the reason",
-           bool(rec) and rec.get("decision") == "drop"
+           bool(rec) and rec.get("decision") == "blocked"
            and "internal" in (rec.get("reason") or ""),
            json.dumps({k: rec.get(k) for k in ("decision", "reason")})
            if rec else "no record")
@@ -1658,7 +1663,7 @@ def check_internal():
            ok or "HTTP/" in out, f"{elapsed:.1f}s  {out}")
     rec = latest_for(FILTERED, LAN_HOST)
     record("and the record says it was forwarded",
-           bool(rec) and rec.get("decision") == "forward",
+           bool(rec) and rec.get("decision") == "allowed",
            json.dumps({k: rec.get(k) for k in ("decision", "upstream")})
            if rec else "no record")
 
@@ -2370,7 +2375,7 @@ def _check_ipv6_body():
            not ok or "V6-CLEARTEXT" not in out, f"{elapsed:.1f}s  {out}")
     rec = latest_for(FILTERED, V6_DENIED)
     record("and the refusal came from the inspector, not from the network",
-           bool(rec) and rec.get("decision") == "drop",
+           bool(rec) and rec.get("decision") == "blocked",
            json.dumps({k: rec.get(k) for k in ("decision", "reason")})
            if rec else "NO RECORD -- an untranslated v6 packet leaves no trace, "
                        "which is exactly the failure this row exists to catch")
@@ -2613,7 +2618,7 @@ def check_embedded_root_store():
                        "--no-pager"], check=False).stdout
         blob = (logs.stdout + logs.stderr + journal)
         record("the inspector recorded the refused handshake",
-               bool(rec) and rec.get("decision") == "drop",
+               bool(rec) and rec.get("decision") == "blocked",
                json.dumps({k: rec.get(k) for k in ("decision", "reason")})
                if rec else "no record")
         # NOT "it must not mention re-seeding". A VM instance seeded before
@@ -3379,7 +3384,7 @@ def check_record_reader():
     # that never hit that refusal -- so an unknown one must be an ERROR naming
     # the set, not an empty report.
     drops = [r for r in egress_records(FILTERED)
-             if r.get("decision") == "drop" and r.get("reason")]
+             if r.get("decision") == "blocked" and r.get("reason")]
     if drops:
         reason = drops[-1]["reason"]
         rc, out = _egress_text(FILTERED, "--reason", reason, "-n", "50")

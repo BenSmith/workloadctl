@@ -362,8 +362,12 @@ def render_rules(name: str | None, net: dict) -> list[dict]:
                if k != "reason" and v is not None}
         if (name is not None and isinstance(rule.credential, str)
                 and rule.credential.strip()):
-            doc["credential"] = broker_credential(
-                name, rule.credential.strip())[1]
+            try:
+                doc["credential"] = broker_credential(
+                    name, rule.credential.strip())[1]
+            except ValueError as e:
+                raise RuntimeError(
+                    f"credential {rule.credential!r}: {e}") from e
         rules.append(doc)
     return rules
 
