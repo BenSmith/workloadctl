@@ -56,10 +56,10 @@ PUBLISHED = {
         "BoundedCounts", "OTHER_KEY", "STATUS_TOP_N", "clear_status",
         "write_status"},
     "moatery.inspect_document": {
-        "INSPECT_DIGEST_KEY", "TLS_DEFAULT", "TLS_MODES", "VmPolicyEntry",
+        "INSPECT_DIGEST_KEY", "TLS_DEFAULT", "TLS_MODES", "host_matches",
         "hostname_control_character", "hostname_match",
-        "inspect_policy_digest", "normalize_hostname", "patterns_overlap",
-        "policy_governs"},
+        "inspect_policy_digest", "normalize_hostname"},
+    "moatery.inspect_policy": {"policy_from_document"},
     "moatery.sd_listen": {"NotSocketActivated",
                           "inherited_listening_sockets"},
 }
@@ -343,7 +343,8 @@ class TestTheGeneratorHandsMoateryItsFlags(unittest.TestCase):
         self.assertLessEqual(required, INSPECT_HANDED)
 
     def test_the_broker_is_handed_every_value(self):
-        from broker_config import BROKER_BIN, broker_command, broker_credential
+        from broker_config import BROKER_BIN, broker_command
+        from credential_entries import broker_credential
         from workload_addr import BROKER_INSTANCE_PORT, broker_listen_address
 
         from tests.test_broker import flags_of
@@ -601,7 +602,8 @@ class TestTheBrokerSaysItIsReady(unittest.TestCase):
     reach a socket that is not there."""
 
     def test_ready_once_listening(self):
-        from broker_config import broker_command, broker_credential
+        from broker_config import broker_command
+        from credential_entries import broker_credential
 
         class Cred:
             def __init__(self, **kw):

@@ -112,28 +112,26 @@ def vm_egress_check(config) -> tuple[str, bool, str] | None:
                 f"config says otherwise. Restart it to re-arm: "
                 f"systemctl restart workload-{config.name}.service")
 
-    # The internal-destination guard is host-global, but it only bears on a
-    # workload that HAS a hostname allowlist -- it qualifies the inspector's
-    # cgroup exemption and nothing else. Checked here rather than trusted
-    # because the table outlives the RPM that installed it: nft state is kernel
-    # state until reboot, and the skeleton is only re-applied by a VM unit's
-    # ExecStartPre. A host upgraded to a workloadctl that ships the guard keeps
+    # The internal-destination guard is host-global, and qualifies the cgroup
+    # exemption of the inspector every filtered VM has. Checked here rather
+    # than trusted because the table outlives the RPM that installed it: nft
+    # state is kernel state until reboot, and the skeleton is only re-applied
+    # by a VM unit's ExecStartPre. A host upgraded to a workloadctl that ships the guard keeps
     # the OLD chain for every VM still running from before the upgrade, and
     # every other signal on that VM stays green while its inspector can still
     # reach RFC 1918.
-    if (config.vm_network or {}).get("hosts"):
-        unguarded = [name for name in (NFT_SET_INTERNAL4, NFT_SET_INTERNAL6)
-                     if not nft_set_elements(
-                         nft_json("list", "set", *table, name))]
-        if unguarded:
-            return ("vm_egress", False,
-                    f"egress is filtered on uid {uid}, but {' and '.join(unguarded)} "
-                    f"{'is' if len(unguarded) == 1 else 'are'} missing or empty — "
-                    f"this VM's egress inspector is NOT restricted from "
-                    f"connecting to internal addresses. The loaded table "
-                    f"predates the guard; "
-                    f"restart to reload it: "
-                    f"systemctl restart workload-{config.name}.service")
+    unguarded = [name for name in (NFT_SET_INTERNAL4, NFT_SET_INTERNAL6)
+                 if not nft_set_elements(
+                     nft_json("list", "set", *table, name))]
+    if unguarded:
+        return ("vm_egress", False,
+                f"egress is filtered on uid {uid}, but {' and '.join(unguarded)} "
+                f"{'is' if len(unguarded) == 1 else 'are'} missing or empty — "
+                f"this VM's egress inspector is NOT restricted from "
+                f"connecting to internal addresses. The loaded table "
+                f"predates the guard; "
+                f"restart to reload it: "
+                f"systemctl restart workload-{config.name}.service")
 
     allowed = []
     for set_name in (NFT_SET_ALLOW4, NFT_SET_ALLOW6):

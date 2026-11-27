@@ -298,10 +298,3 @@ class SeedContractError(RuntimeError):
     """A custom [vm.cloud_init].user_data_file does not satisfy a contract the
     built-in seed would have satisfied. The message is written for the operator
     and names the fix."""
-
-def vm_allowed_hosts(net: dict) -> list[str]:
-    """The hostname allowlist for one workload, or [] if it has none."""
-    hosts = net.get("hosts", [])
-    return list(hosts) if isinstance(hosts, list) else []
-
-

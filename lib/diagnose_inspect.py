@@ -154,12 +154,12 @@ def _credential_usage_fragments(status) -> list[str]:
     """
     # Gated on the LOADED policy, not on the config: this whole function
     # describes what the running listener did, and a workload whose TOML
-    # declares no credential has nothing here to say. Read from `lists.policy`,
-    # which is the listener reporting what it is enforcing -- the config is the
-    # other fragment's source, deliberately, so that the two can disagree
-    # visibly when a listener is enforcing an older document.
-    entries = ((status.get("lists") or {}).get("policy") or [])
-    if not any(isinstance(e, dict) and e.get("credential") for e in entries):
+    # declares no credential has nothing here to say. Read from
+    # `lists.credentials`, which is the listener reporting what it is
+    # enforcing -- the config is the other fragment's source, deliberately, so
+    # that the two can disagree visibly when a listener is enforcing an older
+    # document.
+    if not (status.get("lists") or {}).get("credentials"):
         return []
     out = []
     unauthorized = status.get("credential_unauthorized")
@@ -189,8 +189,8 @@ def _credential_usage_fragments(status) -> list[str]:
         out.append(
             "no request has been sent through the credential broker yet, "
             "though this guest has made requests — either it has not reached "
-            "a brokered host, or it is reaching one by a name the "
-            "[[vm.network.policy]] entry does not match")
+            "a brokered host, or it is reaching one by a name or request no "
+            "keyed [[vm.network.rule]] matches")
     return out
 
 

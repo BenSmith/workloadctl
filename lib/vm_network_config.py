@@ -63,10 +63,10 @@ class VmAllowEntry(NamedTuple):
     reason: str
 
 
-# The [vm.network] keys that are scalars rather than sub-tables. Used only to
-# recognise one written in the wrong place; see parse_vm_allow.
+# The [vm.network] keys written as `key = value` rather than as sub-tables.
+# Used only to recognise one written in the wrong place; see parse_vm_allow.
 VM_NETWORK_SCALARS = frozenset({
-    "bridge", "ports", "resolver", "egress", "hosts", "tls", "tls_reason",
+    "bridge", "ports", "resolver", "egress", "default", "tls", "tls_reason",
 })
 
 

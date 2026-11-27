@@ -31,15 +31,14 @@ from typing import NamedTuple
 
 from container_network_config import (
     container_credential_entries,
-    container_policy_entries,
     container_uses_inspect,
 )
-from credential_entries import parse_credential_entries
+from config_parser import parse_rules
+from credential_entries import broker_credential, parse_credential_entries
+from moatery.inspect_document import normalize_hostname
 from workload_addr import (IP_BIN, EGRESS_IFACE, BROKER_INSTANCE_PORT,
                            broker_listen_address, inspect_address)
 from egress_policy import vm_uses_inspect
-from secrets_template import credential_path, CREDSTORE_DIR
-from egress_policy import vm_policy_entries
 
 
 # The program the generated unit runs, moatery's: one instance per workload,
@@ -101,7 +100,7 @@ class VmCredential(NamedTuple):
 def vm_credential_entries(net: dict) -> list[VmCredential]:
     """The [[vm.network.credential]] blocks, normalised, in file order.
 
-    Shape-tolerant for the reason vm_policy_entries is: validate_vm_network owns
+    Shape-tolerant: validate_vm_network owns
     the shape and the boot generator skips a workload that does not validate.
     """
     return parse_credential_entries(net, VmCredential)
@@ -133,25 +132,6 @@ def vm_uses_credentials(config: dict) -> bool:
     return bool(vm_credential_entries(net))
 
 
-def broker_credential(name: str, credential: str) -> tuple[Path, str]:
-    """(ciphertext path, systemd credential id) for one workload's material.
-
-    Asked of secrets_template rather than spelled here, because the id is the
-    SEAL NAME and the seal name is not decorative: systemd-creds binds it into the
-    blob and verifies it on decrypt, so a generated unit that loaded another
-    workload's file -- given the path, which is guessable -- gets a decryption
-    failure at start instead of that workload's key. Two implementations of the
-    rule would be one refactor away from a unit that loads nothing, or worse,
-    one that loads the wrong thing under a name the config still matches.
-
-    The id is also what the broker looks the credential up by: systemd writes
-    each into $CREDENTIALS_DIRECTORY under exactly this name, and
-    broker_command writes the same string after the `=` of each `--host`.
-    """
-    path, seal = credential_path(Path(CREDSTORE_DIR), f"broker/{name}/{credential}")
-    return path, seal
-
-
 def vm_credential_env(config: dict) -> dict[str, str]:
     """{guest variable: placeholder} for every credential this workload declares.
 
@@ -173,16 +153,15 @@ def vm_credential_env(config: dict) -> dict[str, str]:
 
 
 def vm_broker_hosts(config: dict) -> list[tuple[str, str]]:
-    """(Host, credential name) for every credential-backed policy entry.
+    """(Host, credential name) for every rule that names a credential.
 
-    In file order, and only the entries that select a credential: an entry
-    without one is a host the guest reaches carrying whatever it holds, which
-    is not the broker's business and must not appear in its table.
+    In file order. moatery refuses a credential on a pattern, so each host is
+    a name.
     """
     net = (config.get("vm", {}) or {}).get("network", {}) or {}
     if not isinstance(net, dict):
         return []
-    return [(e.host, e.credential) for e in vm_policy_entries(net) if e.credential]
+    return _keyed_hosts(net)
 
 
 def container_broker_hosts(config: dict) -> list[tuple[str, str]]:
@@ -193,8 +172,14 @@ def container_broker_hosts(config: dict) -> list[tuple[str, str]]:
     net = config.get("network", {}) or {}
     if not isinstance(net, dict):
         return []
-    return [(e.host, e.credential)
-            for e in container_policy_entries(net) if e.credential]
+    return _keyed_hosts(net)
+
+
+def _keyed_hosts(net: dict) -> list[tuple[str, str]]:
+    return [(normalize_hostname(r.host), r.credential.strip())
+            for r in parse_rules(net)
+            if isinstance(r.host, str)
+            and isinstance(r.credential, str) and r.credential.strip()]
 
 
 def container_uses_credentials(config: dict) -> bool:

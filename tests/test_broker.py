@@ -28,8 +28,9 @@ from unittest.mock import patch
 
 from guest_ca import CA_ENV_VARS
 from guest_ca import RESERVED_GUEST_ENV
+from credential_entries import broker_credential
 from broker_config import (BROKER_BIN, vm_broker_command,
-                           broker_credential, vm_broker_hosts,
+                           vm_broker_hosts,
                            vm_broker_upstream_addresses, vm_credential_entries,
                            vm_credential_env, host_resolver_addresses,
                            vm_uses_credentials)
@@ -506,6 +507,20 @@ class TestBrokerHosts(unittest.TestCase):
             0, {"host": "api2.example.test", "credential": "example-token"})
         self.assertEqual([h for h, _c in vm_broker_hosts(cfg)],
                          ["api2.example.test", "api.example.test"])
+
+
+class TestBrokerHostsAsTheLoaderReadsThem(unittest.TestCase):
+    """One host in two spellings is one host to moatery's loader, so
+    `validate` passes it; the broker refuses a second spelling of a host
+    and would not start. The hosts are handed over normalised."""
+
+    def test_two_spellings_of_one_host_are_one_host(self):
+        rule = {"method": "GET", "host": "API.example.test", "path": "*",
+                "action": "allow", "credential": "example-token"}
+        cfg = {"vm": {"network": {"egress": "filtered", "rule": [
+            rule, dict(rule, method="POST", host=" api.example.test. ")]}}}
+        self.assertEqual({h for h, _c in vm_broker_hosts(cfg)},
+                         {"api.example.test"})
 
 
 class TestDriftSeesAHandEditedInstance(unittest.TestCase):
@@ -1163,13 +1178,11 @@ class TestWhatDiagnoseSaysAboutBrokeredTraffic(unittest.TestCase):
     different moments: one answers 'is this host brokered at all', this one
     answers 'the provider is refusing me and every unit here is green'."""
 
-    BROKERED_LISTS = {"policy": [{"host": "api.provider", "methods": ["*"],
-                                  "paths": ["*"],
-                                  "credential": "provider-key"}]}
+    BROKERED_LISTS = {"credentials": {"api.provider": "provider-key"}}
 
     def _fragments(self, **status):
         import diagnose_inspect
-        doc = {"lists": self.BROKERED_LISTS, "dispositions": {"forwarded": 1},
+        doc = {"lists": self.BROKERED_LISTS, "dispositions": {"allowed": 1},
                "drop_reasons": {}, "credentialed": 1,
                "credential_unauthorized": 0, "per_credential": {}}
         doc.update(status)
@@ -1183,8 +1196,8 @@ class TestWhatDiagnoseSaysAboutBrokeredTraffic(unittest.TestCase):
         import diagnose_inspect
         self.assertEqual(
             diagnose_inspect._credential_usage_fragments(
-                {"lists": {"policy": [{"host": "a", "credential": None}]},
-                 "dispositions": {"forwarded": 3}, "credentialed": 0}),
+                {"lists": {"credentials": {}},
+                 "dispositions": {"allowed": 3}, "credentialed": 0}),
             [])
 
     def test_the_healthy_case_is_silent(self):
@@ -1216,7 +1229,7 @@ class TestWhatDiagnoseSaysAboutBrokeredTraffic(unittest.TestCase):
         self.assertIn("has made requests", out[0])
 
     def test_a_guest_that_has_done_nothing_yet_is_not_accused(self):
-        out = self._fragments(credentialed=0, dispositions={"forwarded": 0})
+        out = self._fragments(credentialed=0, dispositions={"allowed": 0})
         self.assertEqual(out, [])
 
 

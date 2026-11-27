@@ -228,12 +228,14 @@ class HelperUnitFilterTest(unittest.TestCase):
     """
 
     TOMLS = {
-        # A volume and a `hosts` policy, so the fixture reaches the two VM-only
-        # helpers (`-virtiofs-<tag>`, `-proxy`) rather than only the shared ones.
+        # A volume and a rule, so the fixture reaches the two VM-only
+        # helpers (`-virtiofs-<tag>`, `-inspect`) rather than only the shared ones.
         "vm": '[workload]\nname = "{name}"\n\n[vm]\n'
               'image = "https://example.invalid/x.qcow2"\n'
               'volumes = ["/mnt/data:/mnt/data"]\n\n'
-              '[vm.network]\negress = "filtered"\nhosts = ["example.com"]\n',
+              '[vm.network]\negress = "filtered"\n\n'
+              '[[vm.network.rule]]\nmethod = "*"\nhost = "example.com"\n'
+              'path = "*"\naction = "allow"\n',
         "pod": '[workload]\nname = "{name}"\nmode = "pod"\n\n'
                '[[containers]]\nname = "one"\nimage = "docker.io/x:latest"\n',
         "bridge": '[workload]\nname = "{name}"\nmode = "bridge"\n\n'

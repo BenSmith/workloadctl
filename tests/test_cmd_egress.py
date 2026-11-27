@@ -44,7 +44,7 @@ from cmd_egress import format_record
 from egress_record_query import (
     EgressUsage, build_filters, filters_active, generations,
     group_by_connection, group_is_partial, parse_when, read_records,
-    resolve_id, resolve_reason, resolve_status, select,
+    resolve_id, resolve_reason, resolve_rule, resolve_status, select,
 )
 from moatery.egress_record import (
     LOG_ID_FIELD,
@@ -84,7 +84,7 @@ def _rec(**overrides):
 def _args(**overrides):
     defaults = dict(workload="wl", lines=cmd_egress.LINES_DEFAULT, group=False,
                     json=False, id=None, decision=None, mode=None, plane=None,
-                    reason=None, host=None, method=None, status=None,
+                    reason=None, rule=None, host=None, method=None, status=None,
                     since=None, until=None)
     defaults.update(overrides)
     return unittest.mock.Mock(**defaults)
@@ -219,6 +219,45 @@ class TestStatusAndTime(unittest.TestCase):
 
 
 # --- selection --------------------------------------------------------------
+
+class TestRuleFilter(unittest.TestCase):
+    """`--rule` selects by the rule the record names. A request whose
+    readings fell to two rules names both, and either selects it: the
+    rule an operator asks about may have decided only the other reading."""
+
+    def setUp(self):
+        self.records = [
+            _rec(rule="GET api.example.com /v1/*"),
+            _rec(rule="* api.example.com *",
+                 rule_split="GET api.example.com /v1/*"),
+            _rec(rule="default"),
+            _rec(rule=None),
+        ]
+
+    def _select(self, *rules):
+        return select(self.records, build_filters(_args(rule=list(rules))))
+
+    def test_a_rule_selects_where_it_decided_either_reading(self):
+        self.assertEqual(self._select("GET api.example.com /v1/*"),
+                         self.records[:2])
+
+    def test_default_is_a_rule(self):
+        self.assertEqual(self._select("default"), [self.records[2]])
+
+    def test_a_rule_is_matched_as_the_record_writes_it(self):
+        self.assertEqual(resolve_rule(" get  API.example.com. /v1/* "),
+                         "GET api.example.com /v1/*")
+
+    def test_a_record_no_rule_decided_never_matches(self):
+        self.assertNotIn(self.records[3],
+                         self._select("default", "* api.example.com *"))
+
+    def test_a_value_that_is_not_a_rule_is_a_sentence(self):
+        for value in ("api.example.com", "GET api.example.com", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(EgressUsage):
+                    resolve_rule(value)
+
 
 class TestFiltersSelectAndReject(unittest.TestCase):
     """Every filter has to do both. One that only selects is not a filter."""

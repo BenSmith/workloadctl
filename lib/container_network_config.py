@@ -13,51 +13,24 @@ from typing import NamedTuple
 
 from config_parser import (
     infer_workload_mode,
-    parse_policy_entries,
+    parse_rules,
+    rule_is_whole_host_block,
     validate_host_pattern,
 )
 from credential_entries import parse_credential_entries
 
 # --- Container [network] entries ---
 #
-# [[network.policy]] / [[network.credential]] / [[network.allow]], parsed by
-# the shared loops in config_parser and credential_entries, shape-tolerant,
-# with the real rules in container_validate. Deliberately its own small
-# NamedTuple set rather than a reuse of VmPolicyEntry/VmCredential: those
-# are keyed on `[vm.network]` specifically, and container topology has no
-# `[vm]` section to key off of. Widening them instead would put a substrate
-# branch inside a pair of structures whose whole job is to describe one
-# substrate's table. Sharing the PARSE and not the TYPE is what keeps both
-# of those true at once.
-
-class ContainerPolicyEntry(NamedTuple):
-    """One [[network.policy]] entry, normalised.
-
-    `methods` and `paths` are `None` where the key was absent, not an empty
-    tuple -- absent means "any", empty would mean "none". Same convention as
-    VmPolicyEntry, for the same reason: collapsing the two would make a
-    single-entry host with no `paths` deny everything instead of permitting
-    everything.
-    """
-
-    host: str
-    methods: tuple | None
-    paths: tuple | None
-    credential: str | None = None
-
-
-def container_policy_entries(net: dict) -> list[ContainerPolicyEntry]:
-    """The [[network.policy]] entries for one container's [network] table,
-    normalised, in file order. Shape-tolerant; container_validate
-    owns rejecting malformed entries."""
-    return parse_policy_entries(net, ContainerPolicyEntry)
-
+# [[network.credential]] / [[network.allow]], parsed shape-tolerantly, with the
+# real rules in container_validate. Its own NamedTuples rather than the VM's:
+# those describe `[vm.network]`, and a container has no `[vm]` section. The
+# rules are config_parser.parse_rules, shared by both substrates.
 
 class ContainerCredential(NamedTuple):
     """One [[network.credential]] block, normalised. Same shape as
     broker_config.VmCredential and for the same reasons -- see that class's
     docstring for why `auth_header`/`auth_format` are optional and live here
-    rather than on the policy entry."""
+    rather than on the rule."""
 
     name: str
     placeholder: str
@@ -71,14 +44,6 @@ def container_credential_entries(net: dict) -> list[ContainerCredential]:
     table, normalised, in file order. Shape-tolerant; container_validate
     owns rejecting malformed entries."""
     return parse_credential_entries(net, ContainerCredential)
-
-
-def container_allowed_hosts(net: dict) -> list[str]:
-    """The [network].hosts allowlist, in file order. Shape-tolerant."""
-    hosts = net.get("hosts", [])
-    if not isinstance(hosts, list):
-        return []
-    return [h for h in hosts if isinstance(h, str) and h.strip()]
 
 
 class ContainerAllowEntry(NamedTuple):
@@ -185,16 +150,20 @@ def container_uses_inspect(config: dict) -> bool:
         # key IS written, because bridge mode never reads it -- which is what
         # container_runs_on_host_network() is for.
         return False
-    # Any one of the three opt-in triggers, not policy alone: `hosts` and
-    # `allow` are each triggers on their own (a hosts-only workload gets a
-    # spliced proxy with no policy to speak of).
-    return bool(container_allowed_hosts(net) or container_policy_entries(net)
-                or container_allow_entries(net))
+    return container_network_is_triggered(net)
+
+
+def container_network_is_triggered(net: dict) -> bool:
+    """Any rule, any allow, or a written `default`: each gives a container
+    an inspector on its own (an allow-only workload gets one that blocks 80
+    and 443)."""
+    return bool(parse_rules(net) or container_allow_entries(net)
+                or "default" in net)
 
 
 def _validate_container_host_pattern(pattern) -> list[str]:
-    """Validate one hostname pattern (`hosts`, `policy.host`, or an
-    `internal`/`splice` entry's `host`).
+    """Validate one hostname pattern (a rule's or an `internal` entry's
+    `host`).
 
     The container half of validate_host_pattern: it exists to state the two
     sentences the container schema owns. There is no `egress` key here, so
@@ -250,12 +219,10 @@ def container_allow_resolve(entry: ContainerAllowEntry) -> list:
 
 # --- Container [network] scalars ---
 #
-# Read the same way as VM's vm_allowed_hosts()/net.get("tls")/etc.
-# (lib/vm_defs.py) -- no dedicated parse function on that side either. `tls` is
-# deliberately returned raw (None when absent), not defaulted here: unlike
-# the VM's fixed default, the container's effective tls is *computed* from
-# whether any policy entry is present, and that computation belongs to
-# container_effective_tls_mode() below, not to parsing.
+# Read straight off the table, as the VM's are. `tls` is returned raw (None
+# when absent), not defaulted here: unlike the VM's fixed default, the
+# container's effective tls is computed from the rules, by
+# container_effective_tls_mode() below.
 
 def container_tls_mode(net: dict) -> str | None:
     """The literal [network].tls value, or None if absent. Not defaulted --
@@ -279,21 +246,13 @@ def container_ca_mount_path(net: dict) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-# --- Container [[network.internal]] / [[network.splice]] ---
+# --- Container [[network.internal]] ---
 #
-# Shape-tolerant, like the policy/credential pair in config_parser -- validation is
-# validate_container_network()'s job, not parsing's. Unlike VM's
-# _host_reason_hosts() (lib/egress_policy.py), `reason` is kept rather than
-# discarded: every entry is required to carry a reason, and unlike
-# the VM side -- where a malformed entry can never reach this code because
-# the boot path already ran validate_vm_network() -- there is no such
-# validator yet, so reporting code reading these tuples needs `reason`
-# available rather than assumed-valid-elsewhere.
+# Shape-tolerant; validation is validate_container_network()'s job. `reason`
+# is kept rather than discarded, for reporting code that reads these tuples.
 
 class ContainerHostReasonEntry(NamedTuple):
-    """One [[network.internal]] or [[network.splice]] entry, normalised.
-    Both arrays share this `{host, reason}` shape, same as the VM side's
-    shared `_host_reason_hosts()` helper."""
+    """One [[network.internal]] entry, normalised."""
 
     host: str
     reason: str | None
@@ -301,10 +260,6 @@ class ContainerHostReasonEntry(NamedTuple):
 
 def container_internal_entries(net: dict) -> list[ContainerHostReasonEntry]:
     return _container_host_reason_entries(net, "internal")
-
-
-def container_splice_entries(net: dict) -> list[ContainerHostReasonEntry]:
-    return _container_host_reason_entries(net, "splice")
 
 
 def _container_host_reason_entries(net: dict, key: str) -> list[ContainerHostReasonEntry]:
@@ -330,14 +285,28 @@ def _container_host_reason_entries(net: dict, key: str) -> list[ContainerHostRea
 # rule lives in container_validate (lib/container_validate.py) or nowhere.
 
 def container_effective_tls_mode(net: dict) -> str:
-    """The tls mode actually in force: the literal key if the operator wrote
-    one, else computed per the three-step ladder -- no policy entries means
-    splice, any policy entry means inspect. Meaningless on a workload with no
-    trigger at all (no proxy exists for it to describe), but harmless to
-    compute. Reporting code (doctor/rules/egress) must call this, not read
-    `tls` directly, because the literal key may be absent while a proxy is
-    still running in one mode or the other."""
+    """The tls mode in force: the `tls` written, if any; otherwise "splice"
+    when nothing needs decrypting, and "inspect" when something does.
+
+    Nothing needs decrypting when every rule is a splice or a whole-host
+    block (rule_is_whole_host_block) and `default` is a block with no
+    status: each is decided at the connection, before any request. Those
+    are what moatery's loader accepts under tls "splice". The status is
+    read from the file, since the loader gives every block one.
+
+    Reporting code (diagnose/rules/egress) must call this, not read `tls`
+    directly, because the key may be absent while an inspector runs in
+    either mode.
+    """
     explicit = container_tls_mode(net)
     if explicit is not None:
         return explicit
-    return "inspect" if container_policy_entries(net) else "splice"
+    default = net.get("default", {"action": "block"})
+    default_is_bare_block = (isinstance(default, dict)
+                             and default.get("action") == "block"
+                             and "status" not in default)
+    if default_is_bare_block and all(
+            r.action == "splice" or rule_is_whole_host_block(r)
+            for r in parse_rules(net)):
+        return "splice"
+    return "inspect"

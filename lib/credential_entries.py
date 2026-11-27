@@ -15,8 +15,32 @@ Installed to /usr/libexec/workloadctl/credential_entries.py.
 
 import re
 import string
+from pathlib import Path
 
 from moatery.broker_profiles import BROKER_DEFAULT_AUTH_FORMAT, BROKER_DEFAULT_AUTH_HEADER
+from secrets_template import CREDSTORE_DIR, credential_path
+
+
+def broker_credential(name: str, credential: str) -> tuple[Path, str]:
+    """(ciphertext path, systemd credential id) for one workload's material.
+
+    Asked of secrets_template rather than spelled here, because the id is the
+    SEAL NAME and the seal name is not decorative: systemd-creds binds it into the
+    blob and verifies it on decrypt, so a generated unit that loaded another
+    workload's file -- given the path, which is guessable -- gets a decryption
+    failure at start instead of that workload's key. Two implementations of the
+    rule would be one refactor away from a unit that loads nothing, or worse,
+    one that loads the wrong thing under a name the config still matches.
+
+    The id is also what the broker looks the credential up by: systemd writes
+    each into $CREDENTIALS_DIRECTORY under exactly this name, and
+    broker_command writes the same string after the `=` of each `--host`.
+    The inspector's document names the same id on each keyed rule
+    (egress_policy.render_rules), since the broker refuses a request whose
+    `Moat-Credential` is not the id it holds for that host.
+    """
+    path, seal = credential_path(Path(CREDSTORE_DIR), f"broker/{name}/{credential}")
+    return path, seal
 
 
 def parse_credential_entries(net: dict, credential_cls) -> list:

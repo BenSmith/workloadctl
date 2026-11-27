@@ -306,6 +306,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--reason", action="append", metavar="REASON",
                         help="Drop reason, or an unambiguous part of one. "
                              "Repeatable")
+    parser.add_argument("--rule", action="append", metavar="RULE",
+                        help="The rule that decided a request, or another "
+                             "reading of it: 'GET api.example.com /v1/*', or "
+                             "default. Repeatable")
     parser.add_argument("--host", action="append", metavar="PATTERN",
                         help="Host, fnmatch pattern. Repeatable")
     parser.add_argument("--method", action="append", metavar="METHOD",

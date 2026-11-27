@@ -136,7 +136,7 @@ class Substrate:
     """
     network: Callable[[dict], dict]
     applies: Callable[[dict], bool]
-    policy_text: Callable[[dict], str]
+    policy_text: Callable[[str, dict], str]
     internal_hosts: Callable[[dict], list[str]]
     resolve: Callable[[str], list]
     uses_credentials: Callable[[dict], bool]
@@ -200,7 +200,7 @@ def write_policy(sub: Substrate, name: str, net: dict) -> str:
         # arguments: `workloadctl drift` compares this file's bytes against a
         # re-render through that function, so a formatting difference here
         # would report every inspected workload as permanently drifted.
-        f.write(sub.policy_text(net))
+        f.write(sub.policy_text(name, net))
     os.chown(tmp, 0, pwd.getpwnam(f"_wl-{name}").pw_gid)
     os.chmod(tmp, 0o640)
     os.replace(tmp, path)

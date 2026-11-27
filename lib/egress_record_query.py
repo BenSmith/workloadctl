@@ -46,7 +46,7 @@ import json
 import re
 from pathlib import Path
 
-from moatery.inspect_document import hostname_match
+from moatery.inspect_document import hostname_match, normalize_hostname
 from moatery.egress_record import DROP_REASONS, LOG_ID_FIELD, LOG_REQ_FIELD
 
 # `id=<hex>` as a journal line spells it, or the bare hex on its own. Built
@@ -163,6 +163,21 @@ def resolve_id(value: str) -> str:
             f"{LOG_ID_FIELD}= token from a journal line, or its "
             "hex alone")
     return match.group(1).lower()
+
+
+def resolve_rule(value: str) -> str:
+    """A rule as the record names it: `default`, or its method, host and
+    path. The method is taken in any case and the host normalised, as the
+    record writes them."""
+    parts = str(value).split()
+    if parts == ["default"]:
+        return "default"
+    if len(parts) != 3:
+        raise EgressUsage(
+            f"{value!r} is not a rule -- write its method, host and path, "
+            f"as in `GET api.example.com /v1/*`, or `default`")
+    method, host, path = parts
+    return f"{method.upper()} {normalize_hostname(host)} {path}"
 
 
 def resolve_status(value: str):
@@ -327,6 +342,7 @@ def build_filters(args) -> dict:
         "plane": set(args.plane or ()),
         "reason": {resolve_reason(v) for v in (args.reason or ())},
         "id": {resolve_id(v) for v in (args.id or ())},
+        "rule": {resolve_rule(v) for v in (args.rule or ())},
         "host": list(args.host or ()),
         "status": [resolve_status(v) for v in (args.status or ())],
         "method": {str(v).upper() for v in (args.method or ())},
@@ -364,6 +380,9 @@ def select(records, filters):
             continue
         if filters["id"] and str(
                 record.get(LOG_ID_FIELD) or "").lower() not in filters["id"]:
+            continue
+        if filters["rule"] and not filters["rule"] & {
+                record.get("rule"), record.get("rule_split")}:
             continue
         if filters["method"] and str(
                 record.get("method") or "").upper() not in filters["method"]:

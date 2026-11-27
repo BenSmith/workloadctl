@@ -23,6 +23,12 @@ from vm_defs import (
     parse_vm_port,
 )
 from vm_egress_validate import validate_egress
+
+VM_NETWORK_KEYS = (
+    "bridge", "ports", "resolver", "outbound_if", "egress", "allow", "tls",
+    "tls_reason", "internal", "rule", "default", "credential")
+# Refused by name below or in validate_egress, each with its remedy.
+VM_NETWORK_NAMED = ("broker", "subnet", "dns", "http2")
 from workload_addr import reserved_range
 
 
@@ -55,11 +61,13 @@ def vm_network_warnings(net: dict) -> list[str]:
         return warnings
     egress = net.get("egress", EGRESS_DEFAULT)
 
-    for key in ("hosts", "internal", "splice", "policy"):
+    for key in ("internal", "rule"):
         entries = net.get(key, [])
         if not isinstance(entries, list):
             continue
         for item in entries:
+            if isinstance(item, dict) and item.get("action") == "block":
+                continue
             pattern = item.get("host") if isinstance(item, dict) else item
             if not isinstance(pattern, str):
                 continue
@@ -176,16 +184,16 @@ def validate_vm_network(net: dict) -> list[str]:
         #
         # The two are not a rename. `broker = true` was a reachability switch
         # that said nothing about WHICH credential or WHICH host; `credential`
-        # is per policy entry and is the authority for both. So the message
+        # is per rule and is the authority for both. So the message
         # points at the pair of tables an operator now writes rather than
         # offering a one-line substitution that does not exist.
         errors.append(
             "[vm.network].broker was removed: there is no host-wide credential "
             "broker and no advertised endpoint for a guest to dial. Each "
             "workload now gets its own broker instance, and which hosts it "
-            "serves is stated per policy entry -- declare the material in a "
+            "serves is stated per rule -- declare the material in a "
             "[[vm.network.credential]] table and name it with `credential = "
-            "\"<name>\"` on the [[vm.network.policy]] entries it applies to. "
+            "\"<name>\"` on the [[vm.network.rule]] tables it applies to. "
             "See docs/manual/06-networking.md")
 
     outbound_if = net.get("outbound_if")
@@ -207,6 +215,12 @@ def validate_vm_network(net: dict) -> list[str]:
     if resolver not in ("host", "none"):
         errors.append(
             f"[vm.network].resolver must be 'host' or 'none', got {resolver!r}")
+
+    unknown = sorted(set(net) - set(VM_NETWORK_KEYS) - set(VM_NETWORK_NAMED))
+    if unknown:
+        errors.append(
+            f"[vm.network] has {', '.join(map(repr, unknown))}, which it does "
+            f"not take; its keys are {', '.join(VM_NETWORK_KEYS)}")
 
     errors += validate_egress(net)
 

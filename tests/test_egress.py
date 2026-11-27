@@ -1385,10 +1385,8 @@ class TestEgressDiagnose(unittest.TestCase):
         import diagnose_egress
         self.mod = diagnose_egress
 
-    def _config(self, egress="filtered", bridge=None, uid=10001, hosts=None):
+    def _config(self, egress="filtered", bridge=None, uid=10001):
         net = {} if egress is None else {"egress": egress}
-        if hosts:
-            net["hosts"] = hosts
         return SimpleNamespace(
             name="vm1", uid=uid, vm_bridge=bridge, vm_network=net)
 
@@ -1491,31 +1489,21 @@ class TestEgressDiagnose(unittest.TestCase):
             _, passed, _ = self.mod.vm_egress_check(self._config(egress="open"))
         self.assertTrue(passed)
 
-    def test_hostname_policy_without_the_guard_fails(self):
+    def test_a_filtered_vm_without_the_guard_fails(self):
         """The table outlives the RPM. A VM started before an upgrade keeps the
         older chain, so its proxy is still destination-blind while every other
         signal -- unit active, uid armed, allow entries present -- is green."""
         with self._nft(guard=False):
-            _, passed, msg = self.mod.vm_egress_check(
-                self._config(hosts=["api.example.com"]))
+            _, passed, msg = self.mod.vm_egress_check(self._config())
         self.assertFalse(passed)
         self.assertIn(NFT_SET_INTERNAL4, msg)
         self.assertIn("restart", msg)
 
-    def test_hostname_policy_with_the_guard_passes(self):
+    def test_a_filtered_vm_with_the_guard_passes(self):
         with self._nft(guard=True, dropped=0):
-            _, passed, msg = self.mod.vm_egress_check(
-                self._config(hosts=["api.example.com"]))
+            _, passed, msg = self.mod.vm_egress_check(self._config())
         self.assertTrue(passed)
         self.assertIn("egress filtered", msg)
-
-    def test_no_hostname_policy_does_not_require_the_guard(self):
-        """The guard only qualifies the proxy's exemption. A VM with no `hosts`
-        has no proxy, so an older table is not a finding for it -- reporting one
-        would send an operator after an irrelevant restart."""
-        with self._nft(guard=False, allow=[("10.0.0.1", 22)], dropped=0):
-            _, passed, _ = self.mod.vm_egress_check(self._config())
-        self.assertTrue(passed)
 
     def test_bridged_vm_is_skipped_entirely(self):
         self.assertIsNone(self.mod.vm_egress_check(self._config(bridge="br0")))

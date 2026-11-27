@@ -185,8 +185,8 @@ def _rendered_policy(name: str) -> str:
         # all-clear for the one workload most likely to have drifted.
         raise RuntimeError(f"could not read {path}: {e}") from None
     # Each substrate renders through its own renderer. A container's `tls` is
-    # computed from the three-step ladder (no [[network.policy]] means
-    # "splice"); the VM renderer defaults it to TLS_DEFAULT. Since drift is
+    # computed from its rules (container_effective_tls_mode); the VM renderer
+    # defaults it to TLS_DEFAULT. Since drift is
     # a byte comparison, rendering a container through the VM one would report
     # every inspected container as drifted, permanently.
     #
@@ -194,10 +194,12 @@ def _rendered_policy(name: str) -> str:
     # inspected container writes the same document to the same path as a VM,
     # so it would read as a whole file removed.
     if container_uses_inspect(config):
-        return container_inspect_policy_text(config.get("network", {}) or {})
+        return container_inspect_policy_text(
+            name, config.get("network", {}) or {})
     if not vm_uses_inspect(config):
         return ""
-    return vm_inspect_policy_text(config.get("vm", {}).get("network", {}) or {})
+    return vm_inspect_policy_text(
+        name, config.get("vm", {}).get("network", {}) or {})
 
 
 def collect_policy_drift(workload_name=None) -> list:

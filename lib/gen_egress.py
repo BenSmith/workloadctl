@@ -32,7 +32,8 @@ from moatery.egress_ca import denial_dir, leaf_dir
 from nft_elements import (
     inspect_cgroup_command, inspect_cgroup_filter_command, resolve_status_path,
 )
-from broker_config import broker_credential, host_resolver_addresses
+from broker_config import host_resolver_addresses
+from credential_entries import broker_credential
 from config_parser import SOCKET_DIR
 from nft_constants import SIDECAR_SLICE
 from workload_addr import (

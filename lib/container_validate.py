@@ -13,22 +13,25 @@ in workload-filter.nft is keyed on. See container_uses_inspect().
 
 Installed to /usr/libexec/workloadctl/container_validate.py.
 """
-from moatery.inspect_document import patterns_overlap
 from container_network_config import (
     ContainerCredential,
-    ContainerPolicyEntry,
     _validate_container_host_pattern,
     container_ca_delivery,
     container_ca_mount_path,
     container_effective_tls_mode,
+    container_network_is_triggered,
     container_runs_on_host_network,
     container_tls_mode,
     container_tls_reason,
 )
 from credential_entries import validate_credential_entries
 from guest_ca import RESERVED_GUEST_ENV
-from egress_policy import POLICY_METHODS, POLICY_METHODS_REFUSED
-from moatery.inspect_document import hostname_match
+from moatery.inspect_document import TLS_DEFAULT, TLS_MODES
+from rules_validate import internal_is_reachable, validate_rules
+
+CONTAINER_NETWORK_KEYS = (
+    "mode", "ports", "allow", "internal", "rule", "default", "credential",
+    "tls", "tls_reason", "ca_delivery", "ca_mount_path")
 
 
 # The alphabet a podman publish spec may contain:
@@ -103,6 +106,12 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     if not isinstance(net, dict):
         return ["[network] must be a table"]
 
+    unknown = sorted(set(net) - set(CONTAINER_NETWORK_KEYS) - {"http2"})
+    if unknown:
+        errors.append(
+            f"[network] has {', '.join(map(repr, unknown))}, which it does "
+            f"not take; its keys are {', '.join(CONTAINER_NETWORK_KEYS)}")
+
     # --- [network].ports -- the one raw-interpolated field with no check ---
     # (The egress rules below are validated to the letter; publish specs are
     # spliced into --publish without dq(), so they get their own alphabet
@@ -116,9 +125,9 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
         errors.append(
             "[[network.http2]] is not accepted: the egress inspector relays "
             "no HTTP/2, so a terminated host is offered http/1.1 alone. A "
-            "host that must keep h2 is spliced: move the entry, with its "
-            "reason, to [[network.splice]], and it is not decrypted. Drop "
-            "the entry if the host takes HTTP/1.1.")
+            "host that must keep h2 is spliced: write a [[network.rule]] "
+            "with action = 'splice' and the entry's reason, and it is not "
+            "decrypted. Drop the entry if the host takes HTTP/1.1.")
 
     # --- mode = "host" ---
     # First, and on its own: every other rule below describes how to spell an
@@ -128,8 +137,8 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     on_host_network = (container_runs_on_host_network(config)
                        if config is not None else net.get("mode") == "host")
     if on_host_network:
-        named = [key for key in ("hosts", "policy", "allow", "internal",
-                                 "splice", "tls", "ca_delivery", "credential")
+        named = [key for key in ("rule", "default", "allow", "internal",
+                                 "tls", "ca_delivery", "credential")
                  if net.get(key)]
         if named:
             keys = ", ".join(f"[network].{k}" for k in named)
@@ -146,18 +155,6 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             # Nothing below can be satisfied under host mode; reporting the
             # shape of a policy that will never be armed is noise.
             return errors
-
-    raw_hosts = net.get("hosts", [])
-    if not isinstance(raw_hosts, list):
-        errors.append(
-            f"[network].hosts must be an array of hostname patterns, got "
-            f"{type(raw_hosts).__name__}")
-        raw_hosts = []
-    else:
-        for pattern in raw_hosts:
-            errors.extend(f"[network].hosts: {e}"
-                          for e in _validate_container_host_pattern(pattern))
-    hosts = [h.strip() for h in raw_hosts if isinstance(h, str) and h.strip()]
 
     # --- [[network.allow]] -- shape + reason ---
     raw_allow = net.get("allow", [])
@@ -200,322 +197,89 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
                 f"[network].allow: {label!r} names port {port}, which is "
                 f"always redirected to this workload's inspector -- "
                 f"[[network.allow]] is for non-80/443 destinations only "
-                f"(use .hosts or [[network.policy]] for HTTP/HTTPS)")
+                f"(use [[network.rule]] for HTTP/HTTPS)")
         if not isinstance(item.get("reason"), str) or not item["reason"].strip():
             errors.append(
                 f"[network].allow: {label!r} has no `reason`; it is a "
                 f"bypass of the internal-destination drop and carries one "
                 f"like [[network.internal]] does")
 
-    # --- [[network.internal]] / [[network.splice]] -- shape + reason ---
-    def _validate_host_reason_array(key: str, bypass_clause: str) -> list[str]:
-        out_hosts: list[str] = []
-        out_errors: list[str] = []
-        raw = net.get(key, [])
-        if not isinstance(raw, list):
-            return [], [f"[network].{key} must be an array of "
-                        f"[[network.{key}]] tables, got {type(raw).__name__}"]
-        for item in raw:
-            if not isinstance(item, dict):
-                out_errors.append(f"[network].{key} entries are tables with "
-                                  f"`host` and `reason`, got {item!r}")
-                continue
-            if "host" not in item:
-                out_errors.append(f"[network].{key}: entry {item!r} has no "
-                                  f"`host`")
-                continue
-            problems = _validate_container_host_pattern(item.get("host"))
-            if problems:
-                out_errors.extend(f"[network].{key}: {p}" for p in problems)
-                continue
-            host = item["host"].strip()
-            out_hosts.append(host)
-            if not isinstance(item.get("reason"), str) or not item["reason"].strip():
-                out_errors.append(
-                    f"[network].{key}: {host!r} has no `reason`; {bypass_clause}")
-        return out_hosts, out_errors
-
-    internal_hosts, internal_errors = _validate_host_reason_array(
-        "internal",
-        "it is a bypass of the internal-destination drop and carries one "
-        "like [[network.allow]] does")
-    errors.extend(internal_errors)
-
-    splice_hosts, splice_errors = _validate_host_reason_array(
-        "splice",
-        "it exempts a host from inspection and carries one like "
-        "[[network.allow]] does")
-    errors.extend(splice_errors)
-    for host in splice_hosts:
-        # Dead-entry check. Splice only excepts from the allowlist -- a
-        # policy entry already allowlists its own host, so unlike
-        # `internal` below this does not also check policy_hosts: exempting a
-        # host from inspection that a policy entry intends to inspect is a
-        # contradiction, not redundancy, and is refused with the policy
-        # entries below.
-        if not any(patterns_overlap(host, pattern) for pattern in hosts):
+    # --- [[network.internal]] -- shape + reason ---
+    internal_hosts: list[str] = []
+    raw_internal = net.get("internal", [])
+    if not isinstance(raw_internal, list):
+        errors.append(f"[network].internal must be an array of "
+                      f"[[network.internal]] tables, got "
+                      f"{type(raw_internal).__name__}")
+        raw_internal = []
+    for item in raw_internal:
+        if not isinstance(item, dict):
+            errors.append(f"[network].internal entries are tables with "
+                          f"`host` and `reason`, got {item!r}")
+            continue
+        if "host" not in item:
+            errors.append(f"[network].internal: entry {item!r} has no `host`")
+            continue
+        problems = _validate_container_host_pattern(item.get("host"))
+        if problems:
+            errors.extend(f"[network].internal: {p}" for p in problems)
+            continue
+        host = item["host"].strip()
+        internal_hosts.append(host)
+        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
             errors.append(
-                f"[network].splice: {host!r} matches no allowlisted name -- "
-                f"nothing in .hosts covers it, so the entry exempts a host "
-                f"the workload is refused before the exemption is reached. "
-                f"Add it to .hosts, or drop this entry")
+                f"[network].internal: {host!r} has no `reason`; it is a "
+                f"bypass of the internal-destination drop and carries one "
+                f"like [[network.allow]] does")
 
     # --- [[network.credential]] -- shape ---
-    #
-    # The same blocks the VM schema carries, validated by the same function.
-    # This was a port of it and was missing five of its rules; the two
-    # arguments below are all that ever actually differed.
     credentials, credential_errors = validate_credential_entries(
         net, table="network", noun="container",
         credential_cls=ContainerCredential, reserved_env=RESERVED_GUEST_ENV)
     errors.extend(credential_errors)
-    credential_names = {c.name for c in credentials}
 
-    # --- [[network.policy]] -- shape and rules ---
-    raw_policy = net.get("policy", [])
-    vm_policy_entries: list[ContainerPolicyEntry] = []
-    if not isinstance(raw_policy, list):
-        errors.append(
-            f"[network].policy must be an array of [[network.policy]] "
-            f"tables, got {type(raw_policy).__name__}")
-        raw_policy = []
-    for item in raw_policy:
-        if not isinstance(item, dict):
-            errors.append(f"[network].policy entries are tables with `host` "
-                          f"and optional `methods`/`paths`/`credential`, got "
-                          f"{item!r}")
-            continue
-        # The same sweep the VM entry gets, and for the reason a typo needs
-        # one: an unrecognised key is silently dropped, so `pathes = [...]`
-        # leaves the entry permitting every path on its host and the file
-        # reads as if it narrowed one.
-        unknown = sorted(set(item) - {"host", "methods", "paths", "credential"})
-        if unknown:
-            errors.append(
-                f"[network].policy: unknown key(s) {', '.join(unknown)}; an "
-                f"entry carries `host`, `methods`, `paths` and `credential`")
-        if "host" not in item:
-            errors.append(f"[network].policy: entry {item!r} has no `host`")
-            continue
-        problems = _validate_container_host_pattern(item.get("host"))
-        if problems:
-            errors.extend(f"[network].policy: {p}" for p in problems)
-            continue
-        host = item["host"].strip()
+    # --- [[network.rule]] and `default` ---
+    explicit_tls = container_tls_mode(net)
+    effective_tls = container_effective_tls_mode(net)
+    policy, rule_errors = validate_rules(
+        net, scalar="[network]",
+        tls=effective_tls if effective_tls in TLS_MODES else TLS_DEFAULT,
+        credentials=credentials, credential_table="[[network.credential]]")
+    errors.extend(rule_errors)
 
-        methods: tuple | None = None
-        if "methods" in item:
-            value = item["methods"]
-            if not isinstance(value, list):
-                errors.append(f"[network].policy: {host!r} `methods` must "
-                              f"be an array of HTTP method names, got "
-                              f"{type(value).__name__}")
-                methods = ()
-            else:
-                out = []
-                for token in value:
-                    if not isinstance(token, str) or token != token.strip() \
-                            or any(c.isspace() for c in token):
-                        errors.append(
-                            f"[network].policy: {host!r} `methods` names "
-                            f"{token!r}, which is not a usable HTTP method "
-                            f"token")
-                        continue
-                    name = token.upper()
-                    if name in POLICY_METHODS_REFUSED:
-                        errors.append(
-                            f"[network].policy: {host!r} names the method "
-                            f"{token!r}, which this inspector never sees -- "
-                            f"{POLICY_METHODS_REFUSED[name]}")
-                        continue
-                    if name not in POLICY_METHODS:
-                        errors.append(
-                            f"[network].policy: {host!r} names {token!r}, "
-                            f"which is not a registered HTTP method")
-                        continue
-                    out.append(name)
-                if not out and value:
-                    pass  # per-token errors already reported above
-                elif not out:
-                    errors.append(
-                        f"[network].policy: {host!r} has an empty `methods` "
-                        f"list, which permits no method at all. Omit the key "
-                        f"to mean any method")
-                methods = tuple(out)
-
-        paths: tuple | None = None
-        if "paths" in item:
-            value = item["paths"]
-            if not isinstance(value, list):
-                errors.append(f"[network].policy: {host!r} `paths` must be "
-                              f"an array of path patterns, got "
-                              f"{type(value).__name__}")
-                paths = ()
-            else:
-                out = []
-                for pattern in value:
-                    if not isinstance(pattern, str) or not pattern.strip():
-                        errors.append(f"[network].policy: {host!r} `paths` "
-                                      f"entries must be non-empty strings, "
-                                      f"got {pattern!r}")
-                        continue
-                    if not pattern.startswith("/") or "?" in pattern or "#" in pattern:
-                        errors.append(
-                            f"[network].policy: {host!r} path {pattern!r} "
-                            f"must start with '/' and carry no query or "
-                            f"fragment -- `paths` matches the path alone")
-                        continue
-                    out.append(pattern)
-                if not value:
-                    errors.append(
-                        f"[network].policy: {host!r} has an empty `paths` "
-                        f"list, which permits no path at all. Omit the key "
-                        f"to mean any path")
-                paths = tuple(out)
-
-        credential = None
-        if "credential" in item:
-            value = item.get("credential")
-            if not isinstance(value, str) or not value.strip():
-                errors.append(f"[network].policy: {host!r} `credential` "
-                              f"must be the name of a [[network.credential]] "
-                              f"block, got {value!r}")
-            else:
-                credential = value.strip()
-                if credential not in credential_names:
-                    errors.append(
-                        f"[network].policy: {host!r} selects credential "
-                        f"{credential!r}, which no [[network.credential]] "
-                        f"block declares")
-                if credential and "*" in host:
-                    errors.append(
-                        f"[network].policy: {host!r} selects credential "
-                        f"{credential!r}, but a credential is attached per "
-                        f"exact host -- the broker's table has no patterns, "
-                        f"so every request matching this wildcard would be "
-                        f"authorised here and refused there. Name the exact "
-                        f"host this credential belongs to")
-
-        vm_policy_entries.append(ContainerPolicyEntry(
-            host=host, methods=methods, paths=paths, credential=credential))
-
-    # A credential nothing selects.
-    for cred in credentials:
-        if not any(e.credential == cred.name for e in vm_policy_entries):
-            errors.append(
-                f"[network].credential: {cred.name!r} is declared but no "
-                f"[[network.policy]] entry selects it, so it is sealed, "
-                f"loaded and attached to nothing")
-
-    policy_hosts = [e.host for e in vm_policy_entries]
-
-    for host in internal_hosts:
-        # The dead-entry check, deferred until policy_hosts exists: a name in `policy` need
-        # not also appear in `hosts`, so an `internal` entry for such a
-        # name is live even though `hosts` alone does not cover it.
-        if not any(patterns_overlap(host, pattern) for pattern in hosts) \
-                and not any(patterns_overlap(host, pattern) for pattern in policy_hosts):
-            errors.append(
-                f"[network].internal: {host!r} is on no list -- nothing in "
-                f".hosts allowlists it and no .policy entry names it, so the "
-                f"entry excepts a destination the workload is refused before "
-                f"the exception is reached. Add it to .hosts, or drop this "
-                f"entry")
-
-    if vm_policy_entries:
-        # tls = "splice" plus any policy entry.
-        explicit_tls = container_tls_mode(net)
-        if explicit_tls == "splice":
-            errors.append(
-                "[network].policy with tls = 'splice' -- a spliced "
-                "connection is never decrypted, so there is no request for "
-                "`methods` and `paths` to be applied to and the entries "
-                "would be silently inert. Drop tls = 'splice' (inspect is "
-                "computed automatically once a policy entry exists), or "
-                "drop the policy entries and keep the name allowlist in "
-                ".hosts")
-
-        # A name in both `splice` and `policy`: the policy could never run,
-        # and the file states two intentions that cannot both hold. The
-        # inspector refuses the rendered document for the same reason, so
-        # this is where the operator hears it rather than at the restart.
-        for entry in vm_policy_entries:
-            for spliced in splice_hosts:
-                if patterns_overlap(entry.host, spliced):
-                    errors.append(
-                        f"[network].policy: {entry.host!r} is also in "
-                        f".splice ({spliced!r}) -- a spliced connection is "
-                        f"never decrypted, so the method and path rules "
-                        f"could never run. Keep one: splice the host and "
-                        f"drop the policy entry, or drop the splice entry "
-                        f"and let the host be inspected")
-                    break
-
-        # Where more than one entry matches a host by pattern, every one
-        # of those entries must state both `methods` and `paths`.
-        for i, entry in enumerate(vm_policy_entries):
-            siblings = [o for j, o in enumerate(vm_policy_entries)
-                       if j != i and patterns_overlap(entry.host, o.host)]
-            if not siblings:
-                continue
-            missing = [k for k, v in (("methods", entry.methods),
-                                      ("paths", entry.paths)) if v is None]
-            if missing:
+    if policy is not None:
+        for host in internal_hosts:
+            if not internal_is_reachable(policy, host):
                 errors.append(
-                    f"[network].policy: {entry.host!r} shares a host with "
-                    f"{siblings[0].host!r} and omits "
-                    f"{' and '.join(f'`{k}`' for k in missing)}. Where "
-                    f"entries overlap, an omitted key means ANY -- state "
-                    f"both keys on every overlapping entry")
-
-        # The apex trap. A wildcard entry beneath an allowlisted apex leaves
-        # the apex allowlisted and inspected with no rules applied.
-        for apex in hosts:
-            wildcard = f"*.{apex}"
-            if not any(e.host.strip().lower() == wildcard.lower() for e in vm_policy_entries):
-                continue
-            if any(hostname_match(apex, (e.host,)) for e in vm_policy_entries):
-                continue
-            errors.append(
-                f"[network].policy: {wildcard!r} does not cover the apex "
-                f"{apex!r}, which .hosts also allowlists -- patterns are "
-                f"fnmatch, not DNS suffix matching, so the apex is "
-                f"allowlisted and inspected with NO method or path rules "
-                f"applied. Add an entry for {apex!r} too, or drop it from "
-                f".hosts")
+                    f"[network].internal: {host!r} is allowed by no rule and "
+                    f"not by `default`, so the entry excepts a destination "
+                    f"the workload is refused before the exception is "
+                    f"reached. Add a rule allowing it, or drop this entry")
 
     # --- The `tls` scalar itself, and its `tls_reason` interlock ---
     #
-    # Both of these are rules the VM side has and the first port of this
-    # function did not, which is a shape worth naming: a value that is only
-    # ever COMPUTED needs no domain check, and `tls` is computed for almost
-    # every workload -- so the branch where an operator writes it by hand was
-    # the one nothing constrained. An unrecognised literal is the worse of the
-    # two. It is not merely accepted: container_effective_tls_mode() returns it
-    # verbatim, so `tls = "inspct"` is an effective mode of "inspct", which is
-    # neither "inspect" (so nothing asks for ca_delivery) nor "splice" (so
-    # the redundant-splice check never fires), and the workload validates clean, starts clean, and
-    # runs with a policy naming a mode the inspector does not implement.
-    explicit_tls = container_tls_mode(net)
-    if explicit_tls is not None and explicit_tls not in ("inspect", "splice"):
+    # container_effective_tls_mode() returns a written `tls` verbatim, so
+    # `tls = "inspct"` would be an effective mode neither branch asks
+    # anything of.
+    if explicit_tls is not None and explicit_tls not in TLS_MODES:
         errors.append(
             f"[network].tls must be 'inspect' or 'splice', got "
             f"{explicit_tls!r}. It is normally omitted -- the mode is computed "
-            f"from whether any [[network.policy]] entry is present")
+            f"from the rules and `default`")
 
     tls_reason = container_tls_reason(net)
     if explicit_tls == "splice" and tls_reason is None:
         # Same rule as the VM's, for the same reason: this is the widest bypass
         # in the schema (every host, not a named one), and every narrower one
-        # -- allow, internal, splice entries -- has carried a written reason
-        # since it existed.
+        # -- allow, internal, a splice rule -- carries a written reason.
         errors.append(
             "[network].tls = 'splice' requires tls_reason. Writing it "
             "explicitly gives up per-request policy on EVERY host, which is "
-            "wider than any [[network.splice]] entry; the person deciding "
+            "wider than any splice rule; the person deciding "
             "months from now whether the bypass is still needed is not the one "
-            "opening it. (Reaching splice by simply having no policy entries "
-            "needs no reason -- nothing narrower was given up.)")
+            "opening it. (Reaching splice because every rule is a splice or "
+            "a whole-host block needs no reason -- nothing narrower was "
+            "given up.)")
     if tls_reason is not None and explicit_tls != "splice":
         errors.append(
             "[network].tls_reason is set but tls = 'splice' is not written "
@@ -523,16 +287,15 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             "sends a reviewer looking for an exposure that is not there")
 
     # The interlock between the computed tls mode and ca_delivery.
-    effective_tls = container_effective_tls_mode(net)
     ca_delivery = container_ca_delivery(net)
     ca_mount_path = container_ca_mount_path(net)
-    is_triggered = bool(hosts or vm_policy_entries or net.get("allow"))
+    is_triggered = container_network_is_triggered(net)
     if is_triggered and effective_tls == "inspect":
         if ca_delivery is None:
             errors.append(
                 "[network]: this workload's effective tls mode is 'inspect' "
-                "(a policy entry is present, or tls = 'inspect' was written "
-                "explicitly), which needs a trust-delivery route -- "
+                "(a rule or `default` needs a request read, or tls = "
+                "'inspect' was written), which needs a trust-delivery route -- "
                 "ca_delivery is required. Set it to 'env', 'mount', or "
                 "'image'")
         elif ca_delivery not in ("env", "mount", "image"):
@@ -554,18 +317,6 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             "[network].ca_mount_path is set but ca_delivery is not "
             "'mount' -- the path is only meaningful when workloadctl is "
             "the one bind-mounting the bundle")
-
-    for host in splice_hosts:
-        # A per-host splice entry when the whole workload is already spliced
-        # exempts nothing, and the operator was made to write a `reason` for
-        # a hole they did not open.
-        if effective_tls == "splice":
-            errors.append(
-                f"[network].splice: {host!r} is redundant -- this "
-                f"workload's effective tls mode is already 'splice', so "
-                f"every host is spliced and this entry exempts nothing. "
-                f"Drop it, or add a [[network.policy]] entry to move the "
-                f"workload to termination first")
 
     return errors
 

@@ -138,14 +138,14 @@ _workload_ctl_completion() {
             # from the same values cmd_egress validates against; --reason takes
             # a substring, so there is nothing finite to offer for it.
             if [[ "$prev" == "--decision" ]]; then
-                COMPREPLY=( $(compgen -W "forward drop" -- "$cur") )
+                COMPREPLY=( $(compgen -W "allowed blocked spliced" -- "$cur") )
             elif [[ "$prev" == "--mode" ]]; then
                 COMPREPLY=( $(compgen -W "forward terminate splice" -- "$cur") )
             elif [[ "$prev" == "--plane" ]]; then
                 COMPREPLY=( $(compgen -W "tls cleartext" -- "$cur") )
             elif [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "-n --lines -g --group --json --id
-                    --decision --mode --plane --reason --host --method
+                    --decision --mode --plane --reason --rule --host --method
                     --status --since --until" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )

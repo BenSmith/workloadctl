@@ -34,8 +34,8 @@ from broker_config import (
     container_broker_hosts,
     container_broker_upstream_addresses, container_uses_credentials,
     container_broker_command, vm_broker_command,
-    broker_credential,
 )
+from credential_entries import broker_credential
 from workload_addr import BROKER_INSTANCE_PORT, UID_MIN, broker_listen_address
 from container_validate import validate_container_network
 from tests.test_broker import flags_of

@@ -15,6 +15,8 @@ Installed to /usr/libexec/workloadctl/config_parser.py.
 
 import re
 from pathlib import Path
+from typing import NamedTuple
+
 from moatery.egress_plane import CLEARTEXT, TLS
 
 
@@ -76,68 +78,49 @@ def infer_workload_mode(config: dict) -> str:
     return "pod" if "containers" in config else "single"
 
 
-# --- Shared policy parsing ---
+# --- Shared rule parsing ---
 #
-# One parse loop per table, shared by both substrates. The TYPES stay
-# separate -- see the ContainerPolicyEntry note in container_network_config
-# for why -- but the loops that fill them do not: they were verbatim copies
-# of each other, and a copy is how the two come to disagree about what a
-# malformed entry means after only one of them is fixed. The entry class is
-# the parameter, so a substrate keeps its own vocabulary and shares the
-# shape-tolerance rules.
-#
-# Every function here is shape-tolerant on purpose. Real validation lives in
-# the per-substrate validate_* functions, and the boot generator skips a
-# workload that does not validate.
+# One parse for `[[network.rule]]` and `[[vm.network.rule]]`: the two tables
+# take the same keys and render into the same document, and a second copy is
+# how the two come to disagree about what a malformed rule means.
 
-def normalise_policy_list(value, *, upper: bool = False) -> tuple | None:
-    """One `methods` or `paths` value as a tuple, or None where it was absent.
+class RuleEntry(NamedTuple):
+    """One rule table, its values as written; None where a key is absent.
 
-    None and () are different answers and the caller depends on it; see
-    egress_policy.VmPolicyEntry and ContainerPolicyEntry below.
+    Not coerced or stripped: the renderer hands these values to moatery's
+    loader, and validation reports the loader's refusal of them, so a value
+    tidied here would be checked as something the file does not say.
+    `reason` is workloadctl's and is never rendered.
     """
-    if value is None:
-        return None
-    if not isinstance(value, list):
-        return ()
-    out = []
-    for item in value:
-        if not isinstance(item, str):
-            continue
-        # NOT stripped: validation refuses a padded token or path outright,
-        # so nothing that reaches here needs it, and a strip in one of the two
-        # places is how they come to disagree about what the file said.
-        out.append(item.upper() if upper else item)
-    return tuple(out)
+
+    method: object
+    host: object
+    path: object
+    action: object
+    status: object = None
+    credential: object = None
+    reason: object = None
 
 
-def parse_policy_entries(net: dict, entry_cls) -> list:
-    """The `policy` entries of one network table, normalised, in file order.
+def parse_rules(net: dict) -> list[RuleEntry]:
+    """The `rule` tables of one network table, in file order.
 
-    `entry_cls` is VmPolicyEntry or ContainerPolicyEntry -- field-identical
-    by construction, and the only thing that differs between the substrates.
+    Shape-tolerant: an entry that is not a table is skipped. Validation
+    refuses it, and the boot generator skips a workload that does not
+    validate.
     """
-    entries = []
-    raw = net.get("policy", [])
+    raw = net.get("rule", [])
     if not isinstance(raw, list):
-        return entries
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        host = item.get("host")
-        if not isinstance(host, str) or not host.strip():
-            continue
-        credential = item.get("credential")
-        if not isinstance(credential, str) or not credential.strip():
-            credential = None
-        else:
-            credential = credential.strip()
-        entries.append(entry_cls(
-            host=host.strip(),
-            methods=normalise_policy_list(item.get("methods"), upper=True),
-            paths=normalise_policy_list(item.get("paths")),
-            credential=credential))
-    return entries
+        return []
+    return [RuleEntry(**{k: item.get(k) for k in RuleEntry._fields})
+            for item in raw if isinstance(item, dict)]
+
+
+def rule_is_whole_host_block(rule: RuleEntry) -> bool:
+    """A block of every method and path with no status written: one that
+    refuses a connection before any request is read."""
+    return (rule.action == "block" and rule.method == "*"
+            and rule.path == "*" and rule.status is None)
 
 
 # --- Shared hostname matching ---
