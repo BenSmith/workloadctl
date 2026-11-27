@@ -68,8 +68,11 @@ name = "app2"
 [container]
 image = "localhost/app:latest"
 
-[network]
-hosts = ["example.invalid"]
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "allow"
 """
 
 

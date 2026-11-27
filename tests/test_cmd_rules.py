@@ -1,18 +1,9 @@
-"""The effective-rules report.
+"""The `rules` report.
 
-WHAT THESE PIN, and why each one is here rather than being obvious:
-
-The report exists because reading the file is NOT the same as knowing what
-applies. `policy_governs()`'s docstring says so: host
-patterns union among themselves, so `*.example.com` and `api.example.com` both
-govern `api.example.com` and neither overrides the other. Every test below is
-either that composition rule as an operator would see it rendered, or one of the
-three places a renderer can quietly get it wrong -- the union reading, the
-absent/empty distinction, and a splice pattern on a host no list admits.
-
-The report calls the shipped matcher, so what is NOT tested here is matching
-itself; `tests/test_egress.py` owns that. What is tested is that the report
-asks the matcher the same question the listener asks it.
+It reads the document through moatery's loader and answers from `Policy`, so
+what is NOT tested here is ranking or deciding; moatery owns those. What is
+tested is that the report asks the questions the listener asks, and says
+which document it asked them of.
 """
 
 import io
@@ -26,210 +17,116 @@ from unittest import mock
 import cmd_rules
 
 
-def doc(**over):
-    """A policy document with every key present, as vm_inspect_policy renders
-    one. Written out rather than built by calling the renderer: a test that
-    generated its input from the code under test's own upstream would follow a
-    mistake there into a green run here."""
-    base = {"tls": "inspect", "hosts": [], "internal_expected": [],
-            "splice": [], "policy": []}
-    base.update(over)
-    return base
+def rule(method, host, path, action="allow", **extra):
+    return {"method": method, "host": host, "path": path, "action": action,
+            **extra}
 
 
-def entry(host, methods=None, paths=None):
-    return {"host": host, "methods": methods, "paths": paths}
+def doc(*rules, default=None, tls="inspect", internal=()):
+    """A policy document, written out rather than rendered: a test that built
+    its input with the renderer would follow a mistake there into a green run
+    here."""
+    return {"tls": tls, "default": default or {"action": "block"},
+            "rules": list(rules), "internal_expected": list(internal)}
 
 
-class CompositionRuleTest(unittest.TestCase):
-    """A host any policy entry matches is governed by THOSE ENTRIES ALONE."""
-
-    def test_a_governed_host_does_not_report_the_allowlist_as_permitting_it(self):
-        """The union reading, which is the failure this report exists to make
-        visible rather than to commit. `*.example.com` in `hosts` covers the
-        host, but a policy entry governs it, so the allowlist is not consulted
-        -- and the report must not print `any method, any path`."""
-        d = doc(hosts=["*.example.com"],
-                policy=[entry("api.example.com", methods=["GET"])])
-        view = cmd_rules.explain(d, "api.example.com")
-        self.assertEqual([e.host for e in view["governing"]], ["api.example.com"])
-        text = "\n".join(cmd_rules.render_query(view, d, "disk", "/p", "wl"))
-        self.assertIn("NOT consulted", text)
-        self.assertNotIn("any method, any path", text)
-
-    def test_both_patterns_are_shown_against_the_one_name(self):
-        """The trap in the docstring, stated positively: two entries govern and
-        neither overrides, so both must appear."""
-        d = doc(policy=[entry("*.example.com", methods=["GET"]),
-                        entry("api.example.com", paths=["/v1/*"])])
-        view = cmd_rules.explain(d, "api.example.com")
-        self.assertEqual(len(view["governing"]), 2)
-        text = "\n".join(cmd_rules.render_query(view, d, "disk", "/p", "wl"))
-        self.assertIn("*.example.com", text)
-        self.assertIn("/v1/*", text)
-        self.assertIn("override one another", text)
-
-    def test_an_ungoverned_allowlisted_host_is_any_method_any_path(self):
-        d = doc(hosts=["files.example.com"])
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(d, "files.example.com"), d, "disk", "/p", "wl"))
-        self.assertIn("any method, any path", text)
-
-    def test_a_policy_entry_admits_its_own_host(self):
-        """Mirrors egress_policy.Policy.admits(): a name in `policy` need not
-        also appear in `hosts`. A report checking `hosts` alone would print
-        `not allowlisted` for a host the operator's file plainly names."""
-        d = doc(policy=[entry("api.example.com", methods=["GET"])])
-        view = cmd_rules.explain(d, "api.example.com")
-        self.assertTrue(view["admitted"])
-        text = "\n".join(cmd_rules.render_query(view, d, "disk", "/p", "wl"))
-        self.assertIn("policy entries alone", text)
-
-    def test_a_host_on_no_list_is_refused(self):
-        d = doc(hosts=["a.example.com"])
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(d, "b.example.com"), d, "disk", "/p", "wl"))
-        self.assertIn("every connection", text)
-        self.assertIn("is refused", text)
-
-    def test_the_refusal_names_the_two_lists_that_admit(self):
-        """`internal` and `splice` admit nothing on their own, so a
-        host sitting in one of them and in neither `hosts` nor `policy` is
-        still refused -- and saying `no list names this host` about it would be
-        plainly false to an operator looking at the file."""
-        d = doc(splice=["b.example.com"])
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(d, "b.example.com"), d, "disk", "/p", "wl"))
-        self.assertIn("admit nothing on their own", text)
-
-    def test_the_apex_trap_is_preserved(self):
-        """`*.example.com` does not authorise `example.com`. Three tracked files
-        document that; a report that quietly widened it would tell an operator
-        they have a destination they do not have."""
-        self.assertFalse(
-            cmd_rules.explain(doc(hosts=["*.example.com"]), "example.com")
-            ["admitted"])
+KEYED = doc(rule("POST", "api.example.com", "/v1/*", credential="broker-wl-tok"),
+            rule("*", "*.example.com", "*"),
+            rule("*", "sum.golang.org", "*", "splice"))
 
 
-class EntryFieldTest(unittest.TestCase):
-    def test_absent_is_any(self):
-        self.assertEqual(cmd_rules._field(None), "any")
-
-    def test_empty_is_not_rendered_as_any(self):
-        """Absent means ANY, empty would mean NONE, and printing both as a
-        blank hides exactly the widening trap VmPolicyEntry is built around."""
-        self.assertEqual(cmd_rules._field([]), "(none)")
+def policy(d=KEYED):
+    return cmd_rules.load_policy(d, "/p/x.json")
 
 
-class TlsTreatmentTest(unittest.TestCase):
-    def test_a_splice_pattern_on_an_unadmitted_host_says_refused(self):
-        """The listener's parenthesisation: `if inspect and not (allowed and
-        splices(host))`. THE ALLOWLIST DECISION COMES FIRST, so a name on the
-        splice list and on no allowlist is refused, not spliced -- and a splice
-        pattern can cover names `hosts` does not, which validation cannot catch.
-        """
-        view = cmd_rules.explain(doc(splice=["*.example.com"]),
-                                 "api.example.com")
-        treatment = cmd_rules.tls_treatment(view)
-        self.assertTrue(treatment.startswith("refused"), treatment)
-        self.assertIn("allowlist decision comes first", treatment)
+class TheListOfRulesTest(unittest.TestCase):
 
-    def test_a_splice_pattern_on_an_admitted_host_splices(self):
-        view = cmd_rules.explain(
-            doc(hosts=["*.example.com"], splice=["*.example.com"]),
-            "api.example.com")
-        self.assertTrue(cmd_rules.tls_treatment(view).startswith("spliced, by:"))
+    def test_most_specific_first_then_default(self):
+        text = "\n".join(cmd_rules.render_all(policy(), "disk", "/p", "wl"))
+        api = text.index("api.example.com")
+        star = text.index("*.example.com")
+        self.assertLess(api, star)
+        self.assertLess(star, text.index("default"))
 
-    def test_splice_mode_says_the_per_host_list_changes_nothing(self):
-        view = cmd_rules.explain(doc(tls="splice", hosts=["a.example.com"]),
-                                 "a.example.com")
-        self.assertIn("changes nothing", cmd_rules.tls_treatment(view))
-
-    def test_splice_mode_still_refuses_an_unadmitted_host(self):
-        """Found in review. Under `tls = "splice"` the listener does not take
-        the terminating branch at all -- it falls through to `if not allowed`
-        and drops. Reporting an unadmitted host as "spliced" there described a
-        code path the connection never reaches, which is the same class of
-        error as the union reading."""
-        view = cmd_rules.explain(doc(tls="splice", hosts=["a.example.com"]),
-                                 "b.example.com")
-        self.assertTrue(cmd_rules.tls_treatment(view).startswith("refused"))
-
-    def test_an_unadmitted_host_reaches_no_treatment_in_either_mode(self):
-        for mode in ("inspect", "splice"):
-            with self.subTest(tls=mode):
-                view = cmd_rules.explain(doc(tls=mode), "b.example.com")
-                self.assertIn("refused", cmd_rules.tls_treatment(view))
-
-    def test_the_default_is_terminated_and_parsed(self):
-        view = cmd_rules.explain(doc(hosts=["a.example.com"]), "a.example.com")
-        self.assertEqual(cmd_rules.tls_treatment(view), "terminated and parsed")
+    def test_the_default_is_said(self):
+        d = doc(rule("GET", "a.example.com", "*"), default={"action": "allow"})
+        text = "\n".join(cmd_rules.render_all(policy(d), "disk", "/p", "wl"))
+        self.assertIn("default    allow", text)
 
 
-class EnumerationTest(unittest.TestCase):
-    def test_literals_come_from_every_key(self):
-        d = doc(hosts=["a.example.com"], internal_expected=["b.example.com"],
-                splice=["c.example.com"], policy=[entry("e.example.com")])
-        self.assertEqual(cmd_rules.literal_names(d),
-                         ["a.example.com", "b.example.com", "c.example.com",
-                          "e.example.com"])
+class OneHostTest(unittest.TestCase):
 
-    def test_wildcards_are_not_enumerated_as_names(self):
-        d = doc(hosts=["*.example.com", "a.example.com"])
-        self.assertEqual(cmd_rules.literal_names(d), ["a.example.com"])
-        self.assertEqual(cmd_rules.wildcard_patterns(d),
-                         [("*.example.com", "hosts")])
+    def test_only_the_rules_matching_the_name(self):
+        hosts = [r.host for r in cmd_rules.rules_for_host(policy(), "api.example.com")]
+        self.assertEqual(hosts, ["api.example.com", "*.example.com"])
 
-    def test_a_character_class_is_a_wildcard(self):
-        """fnmatch honours `[...]`, so a name carrying one names no host.
-        Enumerating it as a literal would then report it as matching nothing."""
-        self.assertEqual(cmd_rules.literal_names(doc(hosts=["a[bc].example.com"])),
-                         [])
+    def test_a_whole_host_splice_decides_every_request(self):
+        text = "\n".join(cmd_rules.render_host(
+            policy(), KEYED, "sum.golang.org", "disk", "/p", "wl"))
+        self.assertIn("every request, by * sum.golang.org *: splice", text)
 
-    def test_an_all_wildcard_document_says_so_rather_than_printing_nothing(self):
-        """An empty report would read as `there are no rules`, which is the
-        opposite of what an all-wildcard document means."""
-        text = "\n".join(cmd_rules.render_enumeration(
-            doc(hosts=["*.example.com"]), "disk", "/p", "wl"))
-        self.assertIn("every pattern in this document is a wildcard", text)
-        self.assertIn("cannot be enumerated", text)
+    def test_a_host_with_several_rules_is_decided_request_by_request(self):
+        text = "\n".join(cmd_rules.render_host(
+            policy(), KEYED, "api.example.com", "disk", "/p", "wl"))
+        self.assertIn("request by request", text)
 
-    def test_the_enumeration_gives_each_literal_its_verdict(self):
-        d = doc(hosts=["*.example.com", "files.example.com"],
-                policy=[entry("api.example.com", methods=["GET"])])
-        text = "\n".join(cmd_rules.render_enumeration(d, "disk", "/p", "wl"))
-        self.assertIn("api.example.com", text)
-        self.assertIn("1 policy entry", text)
-        self.assertIn("allowlisted, any method and path", text)
+    def test_a_name_no_rule_matches_is_decided_by_default(self):
+        text = "\n".join(cmd_rules.render_host(
+            policy(), KEYED, "elsewhere.test", "disk", "/p", "wl"))
+        self.assertIn("every request, by default: block 403", text)
+
+    def test_a_brokered_host_says_only_its_keyed_rules_key(self):
+        text = "\n".join(cmd_rules.render_host(
+            policy(), KEYED, "api.example.com", "disk", "/p", "wl"))
+        self.assertIn("credential broker", text)
+        self.assertIn("keyed only where a rule naming broker-wl-tok", text)
+
+    def test_an_internal_name_is_said_to_authorise_nothing(self):
+        d = doc(rule("*", "git.example.com", "*"), internal=["git.example.com"])
+        text = "\n".join(cmd_rules.render_host(
+            policy(d), d, "git.example.com", "disk", "/p", "wl"))
+        self.assertIn("authorises nothing", text)
 
 
-class UnreadableEntriesTest(unittest.TestCase):
-    """A `policy` element this reader cannot parse narrows the report, and a
-    narrowed report is wrong in the PERMISSIVE direction: the host whose only
-    governing entry was dropped reads as `any method, any path`."""
+class OneRequestTest(unittest.TestCase):
 
-    BAD = doc(hosts=["a.example.com"],
-              policy=[entry("api.example.com"), {"methods": ["GET"]}, "nope"])
+    def _lines(self, method, host, path):
+        p = cmd_rules.request_path(path)
+        return "\n".join(cmd_rules.render_request(
+            policy().decide(method, host, p), method, host, p))
 
-    def test_they_are_counted(self):
-        self.assertEqual(cmd_rules.unreadable_entries(self.BAD), 2)
+    def test_a_keyed_rule_keys_the_request(self):
+        text = self._lines("POST", "api.example.com", "/v1/messages")
+        self.assertIn("rule       POST api.example.com /v1/*", text)
+        self.assertIn("keyed with broker-wl-tok", text)
 
-    def test_a_clean_document_counts_none(self):
-        self.assertEqual(
-            cmd_rules.unreadable_entries(doc(policy=[entry("a.example.com")])), 0)
+    def test_a_request_no_keyed_rule_decides_goes_through_unkeyed(self):
+        text = self._lines("GET", "api.example.com", "/v1/messages")
+        self.assertIn("rule       * *.example.com *", text)
+        self.assertIn("with no key", text)
 
-    def test_the_query_form_warns(self):
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(self.BAD, "a.example.com"), self.BAD, "disk",
-            "/p", "wl"))
-        self.assertIn("NARROWER than the file", text)
+    def test_readings_decided_differently_are_blocked_and_both_named(self):
+        text = self._lines("POST", "api.example.com", "/v1%2fx")
+        self.assertIn("decision   block", text)
+        self.assertIn("readings decided differently", text)
+        self.assertIn("also       POST api.example.com /v1/*", text)
 
-    def test_the_enumeration_warns_too(self):
-        """Both forms, because the failure does not depend on which one is
-        being read."""
-        text = "\n".join(
-            cmd_rules.render_enumeration(self.BAD, "disk", "/p", "wl"))
-        self.assertIn("NARROWER than the file", text)
+    def test_the_query_is_not_part_of_the_path_decided(self):
+        self.assertEqual(cmd_rules.request_path("/v1/a?b=c"), "/v1/a")
+
+    def test_the_answer_says_it_assumes_no_override_headers(self):
+        self.assertIn("method-override",
+                      self._lines("GET", "api.example.com", "/"))
+
+
+class TheListenersLoaderTest(unittest.TestCase):
+
+    def test_a_document_the_listener_refuses_is_refused_here(self):
+        bad = dict(KEYED, hosts=["a.example.com"])
+        with self.assertRaises(RuntimeError) as caught:
+            cmd_rules.load_policy(bad, "/p/x.json")
+        self.assertIn("/p/x.json", str(caught.exception))
+        self.assertIn("refuses", str(caught.exception))
 
 
 class DocumentSourceTest(unittest.TestCase):
@@ -239,7 +136,8 @@ class DocumentSourceTest(unittest.TestCase):
         def __init__(self, config):
             self.config = config
 
-    NET = {"egress": "filtered", "hosts": ["a.example.com"]}
+    NET = {"egress": "filtered",
+           "rule": [rule("*", "a.example.com", "*")]}
 
     def _config(self):
         return self._Config({"vm": {"network": dict(self.NET)}})
@@ -247,12 +145,12 @@ class DocumentSourceTest(unittest.TestCase):
     def test_the_document_on_disk_wins(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "inspect.json"
-            path.write_text(json.dumps(doc(hosts=["ondisk.example.com"])))
+            path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
             with mock.patch.object(cmd_rules, "inspect_policy_path",
                                    return_value=str(path)):
                 d, origin, got = cmd_rules.load_document("wl", self._config())
         self.assertEqual(origin, "disk")
-        self.assertEqual(d["hosts"], ["ondisk.example.com"])
+        self.assertEqual(d["rules"][0]["host"], "ondisk.example.com")
         self.assertEqual(got, str(path))
 
     def test_a_missing_document_falls_back_to_the_toml(self):
@@ -265,7 +163,7 @@ class DocumentSourceTest(unittest.TestCase):
                 d, origin, got = cmd_rules.load_document("wl", self._config())
         self.assertEqual(origin, "config")
         self.assertIsNone(got)
-        self.assertEqual(d["hosts"], ["a.example.com"])
+        self.assertEqual([r["host"] for r in d["rules"]], ["a.example.com"])
 
     def test_a_malformed_document_is_an_error_not_a_re_render(self):
         """A document the listener could not parse is a document it did not
@@ -282,9 +180,8 @@ class DocumentSourceTest(unittest.TestCase):
 
     def test_an_unreadable_document_names_the_remedy(self):
         """write_policy() writes 0640 root:_wl-<name>, so an operator who is
-        neither gets EACCES. A bare `Permission denied` sends them to look at
-        the file rather than at their own uid; `egress` says the same thing
-        about the record for the same reason."""
+        neither gets EACCES; a bare `Permission denied` sends them to the file
+        rather than to their own uid."""
         with mock.patch.object(cmd_rules, "inspect_policy_path",
                                return_value="/p/x.json"), \
              mock.patch.object(cmd_rules.Path, "read_text",
@@ -294,40 +191,40 @@ class DocumentSourceTest(unittest.TestCase):
         self.assertIn("Re-run as root", str(caught.exception))
 
     def test_the_rendered_case_names_the_workload_and_says_it_is_a_render(self):
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(doc(), "a.example.com"), doc(), "config", None,
-            "myvm"))
+        text = "\n".join(cmd_rules.render_all(policy(), "config", None, "myvm"))
         self.assertIn("has not started this boot", text)
         self.assertIn("myvm", text)
 
     def test_the_disk_case_points_at_drift_for_the_other_question(self):
-        text = "\n".join(cmd_rules.render_query(
-            cmd_rules.explain(doc(), "a.example.com"), doc(), "disk",
-            "/p/x.json", "myvm"))
+        text = "\n".join(cmd_rules.render_host(
+            policy(), KEYED, "a.example.com", "disk", "/p/x.json", "myvm"))
         self.assertIn("/p/x.json", text)
         self.assertIn("drift", text)
 
 
 class CommandTest(unittest.TestCase):
-    """The verb itself: refusal for a workload with no inspected egress, the
-    two forms, and the JSON shape."""
+    """The verb: refusal for a workload with no inspected egress, the three
+    forms, and the JSON shape."""
+
+    NET = {"egress": "filtered",
+           "rule": [rule("POST", "api.example.com", "/v1/*", credential="tok"),
+                    rule("*", "*.example.com", "*")],
+           "credential": [{"name": "tok", "placeholder": "PH", "env": "TOK"}]}
 
     def _args(self, **kw):
-        fields = {"workload": "wl", "host": None, "json": False}
+        fields = {"workload": "wl", "host": None, "path": None,
+                  "method": "GET", "json": False}
         fields.update(kw)
         return mock.Mock(**fields)
 
-    def _config(self, net=None):
+    def _run(self, args, config=None, uses_inspect=True):
+        if config is None:
+            config = {"vm": {"network": self.NET}}
         cfg = mock.Mock()
-        cfg.config = {"vm": {"network": net if net is not None
-                             else {"egress": "filtered",
-                                   "hosts": ["a.example.com"]}}}
-        return cfg
-
-    def _run(self, args, net=None, uses_inspect=True):
+        cfg.config = config
         buf = io.StringIO()
         with mock.patch.object(cmd_rules, "load_config_or_exit",
-                               return_value=self._config(net)), \
+                               return_value=cfg), \
              mock.patch.object(cmd_rules, "vm_uses_inspect",
                                return_value=uses_inspect), \
              mock.patch.object(cmd_rules, "inspect_policy_path",
@@ -337,117 +234,59 @@ class CommandTest(unittest.TestCase):
         return code, buf.getvalue()
 
     def test_an_unfiltered_workload_is_refused_with_a_nonzero_code(self):
-        """And the code has to be RETURNED nonzero, because `rules` reports
-        failure the way `egress` does -- main() exits with what a handler
-        returns, and a handler that prints a diagnostic and returns 0 reports
-        success."""
+        """RETURNED nonzero: main() exits with what a handler returns, and a
+        handler that prints a diagnostic and returns 0 reports success."""
         code, _ = self._run(self._args(), uses_inspect=False)
         self.assertEqual(code, 1)
 
-    def test_an_inspected_container_is_rendered_not_refused(self):
-        """The container HAS a [network] trigger and a real document on
-        disk, so the plain not-inspected text would be false in both halves;
-        the honest answer is the document.
-        """
-        buf = io.StringIO()
-        cfg = mock.Mock()
-        cfg.config = {"container": {"image": "localhost/app:latest"},
-                      "network": {"hosts": ["a.example.com"]}}
-        with mock.patch.object(cmd_rules, "load_config_or_exit",
-                               return_value=cfg), \
-             mock.patch.object(cmd_rules, "inspect_policy_path",
-                               return_value="/nonexistent/inspect.json"), \
-             redirect_stdout(buf):
-            code = cmd_rules.cmd_rules(self._args(), mock.Mock())
-        text = buf.getvalue()
-        self.assertEqual(code, 0)
-        self.assertIn("a.example.com", text)
-        self.assertNotIn("has no inspected egress", text)
+    def test_each_form_runs_on_what_is_given(self):
+        _, every = self._run(self._args())
+        _, one = self._run(self._args(host="API.example.com"))
+        _, req = self._run(self._args(host="api.example.com",
+                                      path="/v1/m", method="post"))
+        self.assertIn("most specific first", every)
+        self.assertIn("request by request", one)
+        self.assertIn("keyed with broker-wl-tok", req)
+
+    def test_a_path_the_listener_cannot_read_exits_nonzero(self):
+        code, _ = self._run(self._args(host="api.example.com", path="/a#b"))
+        self.assertEqual(code, 1)
 
     def test_a_container_renders_through_the_CONTAINER_renderer(self):
-        """The reason the gate could not be routed on its own.
-
-        A hosts-only container is "splice" by the three-step ladder; the VM
-        renderer would default the same TOML to "inspect". Both produce a
-        document and both look right, so nothing but this assertion tells
-        them apart -- and the wrong one claims every admitted connection is
-        terminated and read on a workload where none of them is.
-        """
-        cfg = mock.Mock()
-        cfg.config = {"container": {"image": "localhost/app:latest"},
-                      "network": {"hosts": ["a.example.com"]}}
-        with mock.patch.object(cmd_rules, "inspect_policy_path",
-                               return_value="/nonexistent/inspect.json"):
-            doc, origin, path = cmd_rules.load_document("wl", cfg)
-        self.assertEqual(origin, "config")
-        self.assertEqual(doc["tls"], "splice")
-        self.assertEqual(doc["hosts"], ["a.example.com"])
-
-    def test_the_query_form_runs_when_a_host_is_given(self):
-        code, out = self._run(self._args(host="a.example.com"))
+        """A container whose rules need nothing decrypted is "splice" by the
+        container ladder, where the VM renderer would say "inspect". Both
+        documents load and both look right, so only this tells them apart."""
+        config = {"container": {"image": "localhost/app:latest"},
+                  "network": {"rule": [rule("*", "a.example.com", "*",
+                                            "splice", reason="r")]}}
+        code, out = self._run(self._args(json=True), config=config,
+                              uses_inspect=False)
         self.assertEqual(code, 0)
-        self.assertIn("a.example.com", out)
-        self.assertIn("allowlist", out)
+        self.assertEqual(json.loads(out)["tls"], "splice")
 
-    def test_the_enumeration_runs_when_no_host_is_given(self):
-        code, out = self._run(self._args())
-        self.assertEqual(code, 0)
-        self.assertIn("literal name", out)
-
-    def test_json_query_carries_the_governing_entries(self):
-        code, out = self._run(
-            self._args(host="api.example.com", json=True),
-            net={"egress": "filtered", "hosts": ["*.example.com"],
-                 "policy": [{"host": "api.example.com", "methods": ["GET"]}]})
-        self.assertEqual(code, 0)
+    def test_json_lists_every_rule_and_the_default(self):
+        _, out = self._run(self._args(json=True))
         payload = json.loads(out)
         self.assertEqual(payload["origin"], "config")
-        self.assertEqual(payload["query"]["governing"],
-                         [{"host": "api.example.com", "methods": ["GET"],
-                           "paths": ["*"]}])
+        self.assertEqual([r["host"] for r in payload["rules"]],
+                         ["api.example.com", "*.example.com"])
+        self.assertEqual(payload["default"]["action"], "block")
 
-    def test_json_carries_the_unreadable_count(self):
-        code, out = self._run(self._args(json=True))
-        self.assertEqual(json.loads(out)["unreadable_policy_elements"], 0)
-
-    def test_json_enumeration_carries_literals_and_wildcards(self):
-        code, out = self._run(
-            self._args(json=True),
-            net={"egress": "filtered",
-                 "hosts": ["*.example.com", "a.example.com"]})
+    def test_json_for_a_host_carries_its_rules_and_credential(self):
+        _, out = self._run(self._args(host="api.example.com", json=True))
         payload = json.loads(out)
-        self.assertEqual([v["host"] for v in payload["literals"]],
-                         ["a.example.com"])
-        self.assertEqual(payload["wildcards"],
-                         [{"pattern": "*.example.com", "key": "hosts"}])
+        self.assertEqual(payload["credential"], "broker-wl-tok")
+        self.assertIsNone(payload["sole"])
+        self.assertEqual(len(payload["rules"]), 2)
 
-
-class UnknownTlsModeTest(unittest.TestCase):
-    """A `tls` value this report does not know is not described as `inspect`.
-
-    The terminating sentence is the fall-through arm, so an unrecognised mode
-    inherits it silently. TLS_UNBUILT is kept in vm_defs.py precisely because a
-    third mode is expected, and the day it lands this report would start
-    describing its connections as `terminated and parsed` without a diff.
-    """
-
-    def test_an_unknown_mode_is_named_rather_than_described(self):
-        view = cmd_rules.explain(doc(hosts=["a.com"], tls="future"), "a.com")
-        self.assertIn("is not a mode this report knows",
-                      cmd_rules.tls_treatment(view))
-
-    def test_admission_still_comes_first(self):
-        """An unadmitted host is refused whatever the mode says -- the listener
-        answers the allowlist before it reaches any TLS treatment."""
-        view = cmd_rules.explain(doc(tls="future"), "a.com")
-        self.assertTrue(cmd_rules.tls_treatment(view).startswith("refused"))
-
-    def test_the_known_modes_are_still_described(self):
-        for mode, expected in (("inspect", "terminated and parsed"),
-                               ("splice", "spliced")):
-            view = cmd_rules.explain(doc(hosts=["a.com"], tls=mode), "a.com")
-            self.assertTrue(cmd_rules.tls_treatment(view).startswith(expected),
-                            f"{mode}: {cmd_rules.tls_treatment(view)}")
+    def test_json_for_a_request_carries_the_decision(self):
+        _, out = self._run(self._args(host="api.example.com", path="/v1/m?q=1",
+                                      method="POST", json=True))
+        request = json.loads(out)["request"]
+        self.assertEqual(request["path"], "/v1/m")
+        self.assertEqual(request["action"], "allow")
+        self.assertTrue(request["keyed"])
+        self.assertEqual(request["rule"]["name"], "POST api.example.com /v1/*")
 
 
 if __name__ == "__main__":

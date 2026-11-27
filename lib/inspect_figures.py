@@ -114,18 +114,17 @@ FIGURES = (
            "counter", "terminated and parsed",
            "Connections terminated so their requests could be inspected",
            path=("dispositions", "terminated")),
-    Figure("forwarded", CONNECTIONS, "workload_vm_inspect_forwarded_total",
-           "counter", "forwarded in cleartext",
-           "Cleartext connections forwarded to the upstream",
-           path=("dispositions", "forwarded")),
-    Figure("dropped", CONNECTIONS, "workload_vm_inspect_dropped_total",
-           "counter", "dropped",
-           "Connections the inspector refused, for any reason",
-           path=("dispositions", "dropped")),
+    Figure("allowed", CONNECTIONS, "workload_vm_inspect_allowed_total",
+           "counter", "requests allowed",
+           "Requests a rule allowed and the inspector forwarded",
+           path=("dispositions", "allowed")),
+    Figure("blocked", CONNECTIONS, "workload_vm_inspect_blocked_total",
+           "counter", "blocked",
+           "Connections and requests the inspector refused, for any reason",
+           path=("dispositions", "blocked")),
     Figure("drops_total", CONNECTIONS, "", "counter",
-           "drop events across all reasons",
-           "Drop events summed over every reason. Not equal to the dropped "
-           "connection count: one connection can raise several",
+           "blocks across all reasons",
+           "Blocks summed over every reason; equal to the blocked count",
            derive=lambda doc: _sum_ints(doc.get("drop_reasons"))),
     Figure("open", CONNECTIONS, "workload_vm_inspect_open", "gauge",
            "open right now",
@@ -162,9 +161,9 @@ FIGURES = (
     # workload's own TOML.
     Figure("credentialed", CONNECTIONS,
            "workload_vm_inspect_credentialed_total", "counter",
-           "requests sent through the credential broker",
-           "Requests forwarded to this workload's credential broker rather "
-           "than to the origin",
+           "requests the broker was told to key",
+           "Requests sent to this workload's credential broker with a "
+           "credential to attach",
            path=("credentialed",)),
     Figure("credential_unauthorized", CONNECTIONS,
            "workload_vm_inspect_credential_unauthorized_total", "counter",
@@ -235,8 +234,9 @@ FIGURES = (
            "Queries the resolver could not parse",
            path=("queries", "malformed")),
     Figure("unlisted", NAMES, "workload_vm_resolve_unlisted_total", "counter",
-           "for names on no list",
-           "Queries for a name this workload's lists do not carry",
+           "for names no rule names (every name, under an allow default)",
+           "Queries for a name no rule names; under an allow default that "
+           "is every name no rule writes",
            path=("unlisted",)),
 
     # --- evidence integrity --------------------------------------------

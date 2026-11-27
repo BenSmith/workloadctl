@@ -134,7 +134,7 @@ def resolve_reason(value: str) -> str:
     operator would conclude the denial never happened.
 
     AN EXACT MATCH ALWAYS WINS, and that is not a tidiness rule: `not HTTP` is
-    a prefix of `not HTTP (policy entry)`, and those two exist as separate
+    a prefix of `not HTTP (named by a rule)`, and those two exist as separate
     reasons precisely because they need different operator responses. Without
     this branch the more common of the pair would be unselectable.
     """

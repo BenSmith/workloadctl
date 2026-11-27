@@ -1005,15 +1005,15 @@ def status_files(mark):
         # traffic is a producer writing its startup snapshot and nothing more,
         # which is what a broken counter and a broken flush both look like.
         record(f"{plain}: inspector counted the refused dial",
-               dispositions.get("dropped", 0) > 0, json.dumps(dispositions))
+               dispositions.get("blocked", 0) > 0, json.dumps(dispositions))
         reasons = doc.get("drop_reasons") or {}
         # And the reason map has to reconcile with it -- the two are written
         # from one snapshot under one lock, so a disagreement is a real defect
         # and not a sampling artifact.
         record(f"{plain}: drop reasons reconcile with the drop total",
-               sum(reasons.values()) == dispositions.get("dropped", 0),
-               f"sum={sum(reasons.values())} dropped="
-               f"{dispositions.get('dropped')} {reasons}")
+               sum(reasons.values()) == dispositions.get("blocked", 0),
+               f"sum={sum(reasons.values())} blocked="
+               f"{dispositions.get('blocked')} {reasons}")
 
     # The clock keeper too: it ticks in both guests while the rig runs, and
     # its startup probes are the ones that once logged every minute.
@@ -1043,7 +1043,7 @@ def restart_clears_status(before):
     say("== stale status across a restart ==")
     plain = "wlri-plain"
 
-    if not before or not before.get("dropped"):
+    if not before or not before.get("blocked"):
         record(f"{plain}: pre-restart counters are non-zero", False,
                f"nothing to distinguish a stale file from a fresh one: {before}")
         return

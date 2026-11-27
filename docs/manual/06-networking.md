@@ -932,7 +932,7 @@ inspector's real faults arrive through the checks.
 `workload-exporter` publishes the same figures for Prometheus, labelled
 `workload="<name>"`, for filtered VMs and containers alike. The series names
 begin `workload_vm_inspect_` and `workload_vm_resolve_`; for instance
-`workload_vm_inspect_dropped_total`,
+`workload_vm_inspect_blocked_total`,
 `workload_vm_inspect_drop_events_total{reason="..."}`,
 `workload_vm_inspect_record_failures_total` (non-zero means the `egress`
 record is incomplete) and `workload_vm_resolve_unlisted_total`. The full list,

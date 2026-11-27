@@ -72,7 +72,7 @@ def _rec(**overrides):
         "method": "GET",
         "path": "/v1/models",
         "http": "HTTP/1.1",
-        "decision": "forward",
+        "decision": "allowed",
         "status": 200,
         "upstream": "203.0.113.10:443",
         "duration_ms": 12.5,
@@ -159,23 +159,23 @@ class TestReasonResolution(unittest.TestCase):
                          "connection ceiling reached")
 
     def test_a_substring_shared_by_two_reasons_is_ambiguous(self):
-        """`allowlisted` is in `not allowlisted` and in the binding-rejection
-        pair's listed half, and those need different operator responses."""
+        """`caller` is in three reasons, and those need different operator
+        responses."""
         with self.assertRaises(EgressUsage):
-            resolve_reason("allowlisted")
+            resolve_reason("caller")
 
     def test_case_does_not_matter(self):
         self.assertEqual(resolve_reason("MINT RATIONED"), "mint rationed")
 
     def test_an_exact_match_beats_its_own_prefix_relationship(self):
-        """`not HTTP` is a prefix of `not HTTP (policy entry)`.
+        """`not HTTP` is a prefix of `not HTTP (named by a rule)`.
 
         The two exist as separate reasons because they need different operator
         responses, so the more common of the pair must stay selectable.
         """
         self.assertEqual(resolve_reason("not HTTP"), "not HTTP")
-        self.assertEqual(resolve_reason("not HTTP (policy entry)"),
-                         "not HTTP (policy entry)")
+        self.assertEqual(resolve_reason("not HTTP (named by a rule)"),
+                         "not HTTP (named by a rule)")
 
     def test_an_ambiguous_substring_names_the_candidates(self):
         with self.assertRaises(EgressUsage) as caught:
@@ -190,7 +190,7 @@ class TestReasonResolution(unittest.TestCase):
         """
         with self.assertRaises(EgressUsage) as caught:
             resolve_reason("not allowed")
-        self.assertIn("not allowlisted", str(caught.exception))
+        self.assertIn("blocked by rule", str(caught.exception))
 
 
 class TestStatusAndTime(unittest.TestCase):
@@ -266,12 +266,12 @@ class TestFiltersSelectAndReject(unittest.TestCase):
         self.records = [
             _rec(),
             _rec(**{LOG_ID_FIELD: "ffffffffffff",
-                    "decision": "drop", "mode": "splice", "plane": "cleartext",
+                    "decision": "blocked", "mode": "splice", "plane": "cleartext",
                     "host": "files.internal.test", "method": "POST",
-                    "reason": "not allowlisted", "status": None,
+                    "reason": "blocked by rule", "status": None,
                     "path": None, LOG_REQ_FIELD: None}),
-            _rec(**{LOG_REQ_FIELD: 2, "decision": "drop",
-                    "status": 403, "reason": "not permitted by policy",
+            _rec(**{LOG_REQ_FIELD: 2, "decision": "blocked",
+                    "status": 403, "reason": "readings decided differently",
                     "path": "/v1/admin"}),
         ]
 
@@ -282,8 +282,8 @@ class TestFiltersSelectAndReject(unittest.TestCase):
         self.assertEqual(len(self._select()), 3)
 
     def test_decision(self):
-        self.assertEqual(len(self._select(decision=["drop"])), 2)
-        self.assertEqual(len(self._select(decision=["forward"])), 1)
+        self.assertEqual(len(self._select(decision=["blocked"])), 2)
+        self.assertEqual(len(self._select(decision=["allowed"])), 1)
 
     def test_mode(self):
         self.assertEqual(len(self._select(mode=["splice"])), 1)
@@ -294,7 +294,7 @@ class TestFiltersSelectAndReject(unittest.TestCase):
         self.assertEqual(len(self._select(plane=["tls"])), 2)
 
     def test_reason(self):
-        self.assertEqual(len(self._select(reason=["not permitted"])), 1)
+        self.assertEqual(len(self._select(reason=["readings"])), 1)
         self.assertEqual(len(self._select(reason=["timed out"])), 0)
 
     def test_id_takes_the_pasted_token(self):
@@ -328,7 +328,7 @@ class TestFiltersSelectAndReject(unittest.TestCase):
         self.assertEqual(len(self._select(mode=["splice", "terminate"])), 3)
 
     def test_fields_and_across(self):
-        self.assertEqual(len(self._select(decision=["drop"], plane=["tls"])), 1)
+        self.assertEqual(len(self._select(decision=["blocked"], plane=["tls"])), 1)
 
     def test_since_and_until(self):
         records = [_rec(ts="2026-08-30T12:00:00.000Z"),
@@ -342,7 +342,7 @@ class TestFiltersSelectAndReject(unittest.TestCase):
 
     def test_filters_active_distinguishes_the_two_kinds_of_gap(self):
         self.assertFalse(filters_active(build_filters(_args())))
-        self.assertTrue(filters_active(build_filters(_args(decision=["drop"]))))
+        self.assertTrue(filters_active(build_filters(_args(decision=["blocked"]))))
 
 
 # --- generations ------------------------------------------------------------
@@ -553,12 +553,12 @@ class TestCommand(unittest.TestCase):
         _write(self.path, [_rec()])
         rc, out, err = self._run(reason=["not allowed"])
         self.assertEqual(rc, 2)
-        self.assertIn("not allowlisted", err)
+        self.assertIn("blocked by rule", err)
         self.assertEqual(out, "")
 
     def test_no_records_and_no_match_read_differently(self):
         _write(self.path, [_rec()])
-        _, out, _ = self._run(decision=["drop"])
+        _, out, _ = self._run(decision=["blocked"])
         self.assertIn("No records matched", out)
         _write(self.path, [])
         _, out, _ = self._run()

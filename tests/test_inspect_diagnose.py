@@ -12,7 +12,7 @@ own strings -- `lib/` cannot import an extension-less entrypoint, so the reader
 restates them and this is what keeps the restatement honest. And each figure's
 message must carry the split it exists for, because both splits are prefix
 pairs: merged by a careless reader, every coalescing client reads as an
-intrusion and every dead policy entry reads as a host one line from working.
+intrusion and every dead rule reads as a host one line from working.
 """
 
 import json
@@ -25,10 +25,12 @@ from unittest import mock
 from diagnose_probe import PROBE
 from diagnose_inspect import (
     _binding_fragments, _named_hosts, _not_http_fragments,
+    _readings_fragments,
 )
 from moatery.egress_record import (
     DROP_MISDIRECTED, DROP_MISDIRECTED_LISTED, DROP_NOT_HTTP,
-    DROP_NOT_HTTP_POLICY, DROP_REASONS, PER_HOST_REASONS,
+    DROP_NOT_HTTP_POLICY, DROP_READINGS_SPLIT, DROP_REASONS,
+    PER_HOST_REASONS,
 )
 import inspect_figures as figures_mod
 from moatery.egress_status import OTHER_KEY
@@ -94,9 +96,20 @@ class TestTheBindingFigureIsTwoReadings(unittest.TestCase):
         (line,) = _binding_fragments(
             {"drop_reasons": {DROP_MISDIRECTED: 3}})
         self.assertIn("3 request(s)", line)
-        self.assertIn("NO list", line)
+        self.assertIn("NO rule names", line)
         self.assertIn("evidence", line)
         self.assertNotIn("coalesc", line)
+
+    def test_under_an_allow_default_the_unlisted_half_is_not_an_intrusion(self):
+        """Every name no rule writes is unlisted under an allow default, so a
+        coalescing client lands in this half; calling it a guest reaching for
+        a name it was not given would be an alarm on ordinary traffic."""
+        (line,) = _binding_fragments({
+            "drop_reasons": {DROP_MISDIRECTED: 3},
+            "lists": {"default": {"action": "allow"}}})
+        self.assertIn("allow default", line)
+        self.assertIn("coalescing", line)
+        self.assertNotIn("evidence", line)
 
     def test_the_allowlisted_half_names_the_hosts_and_calls_it_benign(self):
         (line,) = _binding_fragments({
@@ -157,21 +170,21 @@ class TestTheNonHttpFigureIsTheSpliceList(unittest.TestCase):
             "per_host": {DROP_NOT_HTTP: {"smtp.example": 4}},
         })
         self.assertIn("smtp.example (4)", line)
-        self.assertIn("[[vm.network.splice]]", line)
-        self.assertNotIn("policy", line)
+        self.assertIn('action "splice"', line)
+        self.assertNotIn("NEVER RUN", line)
 
     def test_the_policy_half_says_the_entry_has_to_go_too(self):
-        """Splicing a host that has a policy entry is TWO moves and the second
-        is a deletion -- `validate` refuses a host in both. A message naming
-        only `splice` would send an operator to type something validate
-        rejects."""
+        """Splicing a host a rule names is TWO moves and the second is a
+        deletion -- moatery refuses any rule but a whole-host block beside a
+        splice. A message naming only the splice would send an operator to
+        write something the loader rejects."""
         (line,) = _not_http_fragments({
             "per_host_totals": {DROP_NOT_HTTP_POLICY: 1},
             "per_host": {DROP_NOT_HTTP_POLICY: {"api.example": 1}},
         })
         self.assertIn("api.example (1)", line)
-        self.assertIn("[[vm.network.policy]]", line)
-        self.assertIn("deleting", line)
+        self.assertIn("a rule names", line)
+        self.assertIn("replacing its rules", line)
         self.assertIn("NEVER RUN", line)
 
     def test_the_two_halves_are_two_sentences(self):
@@ -199,6 +212,19 @@ class TestTheNonHttpFigureIsTheSpliceList(unittest.TestCase):
         })
         self.assertIn("50 connection(s)", line)
         self.assertIn("49 more", line)
+
+
+class TestTheReadingsSplitIsNamed(unittest.TestCase):
+
+    def test_a_quiet_workload_says_nothing(self):
+        self.assertEqual(_readings_fragments(
+            {"drop_reasons": {DROP_READINGS_SPLIT: 0}}), [])
+
+    def test_the_split_names_its_remedy(self):
+        (line,) = _readings_fragments(
+            {"drop_reasons": {DROP_READINGS_SPLIT: 2}})
+        self.assertIn("2 request(s)", line)
+        self.assertIn("both readings", line)
 
 
 class TestTheFiguresReachTheLine(unittest.TestCase):
@@ -231,9 +257,14 @@ class TestTheFiguresReachTheLine(unittest.TestCase):
             "per_host_totals": {DROP_NOT_HTTP: 2},
         })
         self.assertEqual(name, "vm_inspect")
-        self.assertIn("NO list", detail)
+        self.assertIn("NO rule names", detail)
         self.assertIn("coalescing", detail)
         self.assertIn("smtp.example (2)", detail)
+
+    def test_the_readings_split_is_on_the_line(self):
+        _, _, detail = self._line(
+            {"drop_reasons": {DROP_READINGS_SPLIT: 1}})
+        self.assertIn("both readings", detail)
 
     def test_the_line_still_passes(self):
         """However loud the wording. Every one of these refusals is the

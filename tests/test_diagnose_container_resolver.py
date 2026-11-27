@@ -63,8 +63,11 @@ name = "app"
 [containers.container]
 image = "localhost/app:latest"
 
-[network]
-hosts = ["example.invalid"]
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "allow"
 """
 
 # The same trigger on pasta: the responder answers it, so this check has
@@ -76,8 +79,11 @@ name = "papp"
 [container]
 image = "localhost/app:latest"
 
-[network]
-hosts = ["example.invalid"]
+[[network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "allow"
 """
 
 # No trigger, so no wl_filtered membership and no drop to be caught by.
@@ -102,7 +108,12 @@ image = "https://example.invalid/cloud.qcow2"
 
 [vm.network]
 egress = "filtered"
-hosts = ["example.invalid"]
+
+[[vm.network.rule]]
+method = "*"
+host = "example.invalid"
+path = "*"
+action = "allow"
 """
 
 
@@ -144,10 +155,10 @@ class ContainerResolverCheckTests(unittest.TestCase):
 
     def test_the_message_says_the_allowlist_itself_stops_resolving(self):
         """The part that makes this counter-intuitive enough to need saying:
-        the workload cannot resolve the very hostnames its own [network].hosts
-        names, so the trigger disables the thing it was written to enable."""
+        the workload cannot resolve the very hostnames its own rules name, so
+        the trigger disables the thing it was written to enable."""
         _, _, message = self._run(nameservers=_ip("192.168.0.1"), armed=set())
-        self.assertIn("allowlist", message)
+        self.assertIn("hostnames its own rules name", message)
 
     # --- the host every hardware run has used --------------------------------
 

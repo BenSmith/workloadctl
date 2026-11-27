@@ -43,7 +43,7 @@ WHAT ELSE IS WRITTEN HERE
 
 The inspector's policy document, inspect_policy_path(name). It is written
 here rather than by the generator because /run does not exist at generate
-time, and writing at start is what makes an edited `hosts` list take effect
+time, and writing at start is what makes an edited rule take effect
 on a plain restart. The listener reads it once, at start, and holds it for
 the life of the process -- which is why the inspect service is PartOf= the
 workload.
@@ -332,7 +332,7 @@ def up(sub: Substrate, name: str) -> int:
         run(argv, check=True)
 
     log(f"  Inspector redirect armed for uid {uid}, "
-        f"{len(net.get('hosts', []) or [])} host pattern(s)")
+        f"{len(net.get('rule', []) or [])} rule(s)")
     if hosts:
         log(f"  Internal exemptions armed for {len(hosts)} host(s): "
             f"{', '.join(hosts)} -> {', '.join(str(a) for a in addresses)}")

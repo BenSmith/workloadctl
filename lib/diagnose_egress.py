@@ -205,7 +205,7 @@ def container_resolver_check(config, *, nameservers=PROBE, armed=PROBE
     """Can this filtered container still reach the host's resolver?
 
     THE ONE WAY A [network] TRIGGER BREAKS A WORKLOAD THAT HAS NOTHING TO DO
-    WITH WHAT THE TRIGGER SAYS. Adding `hosts`, `allow` or `policy` puts the
+    WITH WHAT THE TRIGGER SAYS. Adding a rule, an `allow` or a `default` puts the
     workload's uid in `wl_filtered`, and the last rule in
     nftables/workload-filter.nft's output chain drops everything from a
     `wl_filtered` uid that no earlier rule accepted. Port 53 is not one of the
@@ -226,7 +226,7 @@ def container_resolver_check(config, *, nameservers=PROBE, armed=PROBE
         plain NetworkManager default): the re-originated query is a workload-
         uid socket to a routable address on port 53, no rule accepts it, and
         it is dropped. The container resolves NOTHING -- including the very
-        hostnames its `[network].hosts` allowlist names.
+        hostnames its `[[network.rule]]` entries name.
 
     The symptom carries no route to this cause. Every unit is active, the
     inspector is listening, `diagnose` passes everything else, and the failure
@@ -304,8 +304,8 @@ def container_resolver_check(config, *, nameservers=PROBE, armed=PROBE
                 f"the exceptions to the default deny — a filtered uid gets "
                 f"the 80/443 redirect, its own allow elements, replies, and "
                 f"`oif lo`, and nothing else — so this container resolves "
-                f"NOTHING, including the hostnames its own [network] "
-                f"allowlist names. Inside it this reads as total DNS failure "
+                f"NOTHING, including the hostnames its own rules name. "
+                f"Inside it this reads as total DNS failure "
                 f"with every unit here healthy. Fix: {remedy}")
 
     working = ", ".join(str(a) for a in nameservers if a not in blocked)

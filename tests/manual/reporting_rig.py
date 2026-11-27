@@ -420,7 +420,7 @@ def doctor_figures():
            figs.get("connections_total", 0) > 0,
            f"connections_total={figs.get('connections_total')} "
            f"terminated={figs.get('terminated')} "
-           f"dropped={figs.get('dropped')}")
+           f"blocked={figs.get('blocked')}")
     record("something was dropped, so the denial half of the document is real",
            figs.get("drops_total", 0) > 0,
            f"drops_total={figs.get('drops_total')} "
@@ -556,7 +556,7 @@ def exporter_checks(doctor_figs):
     # their own code paths, and come back with the same numbers.
     disagreements = []
     for key, metric in (("terminated", "workload_vm_inspect_terminated_total"),
-                        ("dropped", "workload_vm_inspect_dropped_total"),
+                        ("blocked", "workload_vm_inspect_blocked_total"),
                         ("spliced", "workload_vm_inspect_spliced_total"),
                         ("mints", "workload_vm_inspect_mints_total"),
                         ("record_failures",
@@ -577,9 +577,9 @@ def exporter_checks(doctor_figs):
     # would show here as a disagreement. Both reads happen after the guest has
     # stopped dialling, which is what makes the comparison legitimate.
     record("the comparison had figures to compare",
-           len([k for k in ("terminated", "dropped", "mints")
+           len([k for k in ("terminated", "blocked", "mints")
                 if k in doctor_figs]) >= 2,
-           f"compared {sorted(set(doctor_figs) & {'terminated', 'dropped', 'spliced', 'mints', 'record_failures'})}")
+           f"compared {sorted(set(doctor_figs) & {'terminated', 'blocked', 'spliced', 'mints', 'record_failures'})}")
 
 
 def teardown():

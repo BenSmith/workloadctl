@@ -153,13 +153,10 @@ _workload_ctl_completion() {
             return 0
             ;;
         rules)
-            # The workload, then a HOSTNAME -- which is the one thing here that
-            # cannot be completed. The names in the policy document are fnmatch
-            # PATTERNS, so offering them would offer `*.example.com` as if it
-            # were a host to ask about, and the query form's whole point is that
-            # it works for a name the file does not mention.
+            # The workload, then a hostname and a path, neither completed: a
+            # rule's host can be a pattern, and the query is for any name.
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--json" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--json --method" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             fi

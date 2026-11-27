@@ -4,7 +4,7 @@ its policy says, by an inspector that is running the policy and CA on disk.
 
 inspect_check() is the one verdict; the fragments around it each explain one
 way it can be wrong — a set element missing, a caller the listener refused,
-a credential no policy entry uses, a request that was not HTTP. The
+a credential no rule uses, a request that was not HTTP. The
 synthesising responder gets its own verdict in diagnose_resolve.
 """
 import subprocess
@@ -31,6 +31,7 @@ from moatery.egress_record import (
     DROP_MISDIRECTED_LISTED,
     DROP_NOT_HTTP,
     DROP_NOT_HTTP_POLICY,
+    DROP_READINGS_SPLIT,
 )
 from moatery.egress_status import OTHER_KEY
 from inspect_figures import read_inspect_status
@@ -139,7 +140,7 @@ def _credential_usage_fragments(status) -> list[str]:
     green".
 
     THE 401/403 LINE IS THE POINT. Every layer of ours succeeded on those
-    requests -- the policy admitted the host, the broker attached material, the
+    requests -- a rule allowed the request, the broker attached material, the
     origin answered -- so nothing else in this report is going to mention them.
     The credential NAMES are printed and the material never is; naming them is
     what turns "a provider said no" into "rotate this key", and on a workload
@@ -177,20 +178,21 @@ def _credential_usage_fragments(status) -> list[str]:
     dropped = (status.get("drop_reasons") or {}).get(DROP_BROKER_UNREACHABLE)
     if isinstance(dropped, int) and dropped:
         out.append(
-            f"{dropped} request(s) to a brokered host were dropped because "
-            f"this workload's credential broker did not answer — that is a "
-            f"unit on this host, not a provider outage: check "
-            f"workload-<name>-broker.service, and check audit.log, because a "
+            f"{dropped} request(s) to a brokered host were refused because "
+            f"this workload's credential broker did not answer — every "
+            f"request to such a host goes through the broker, keyed or "
+            f"not, so this is a unit on this host, not a provider outage: "
+            f"check workload-<name>-broker.service, and check audit.log, because a "
             f"missing SELinux rule on that dial looks identical to a broker "
             f"that is down")
     elif (isinstance(brokered, int) and not brokered
             and isinstance(status.get("dispositions"), dict)
             and any(status["dispositions"].values())):
         out.append(
-            "no request has been sent through the credential broker yet, "
+            "no request has been keyed by the credential broker yet, "
             "though this guest has made requests — either it has not reached "
-            "a brokered host, or it is reaching one by a name or request no "
-            "keyed [[vm.network.rule]] matches")
+            "a brokered host, or no rule that names a credential has decided "
+            "any of its requests")
     return out
 
 
@@ -226,18 +228,19 @@ def _binding_fragments(status) -> list[str]:
     with a 421 either way. WHY it happened is the operator's whole question,
     and the two answers want opposite responses:
 
-      * The name is on no list of this workload's. A guest reused a session it
-        was legitimately given to reach a name it was never given -- which is
-        the attack the binding exists to close. There is nothing to fix in the
-        config; the refusal worked, and the figure is evidence.
-      * The name IS allowlisted. That is ordinary connection coalescing: a
-        client noticed two allowlisted names resolving to one address and
-        reused the connection, which no client asks permission for. It retries
-        on its own connection and nothing is lost.
+      * No rule names the host. A guest reused a session it was legitimately
+        given to reach a name it was never given -- which is the attack the
+        binding exists to close. There is nothing to fix in the config; the
+        refusal worked, and the figure is evidence. Under an allow default
+        every name no rule writes is in this half, coalescing included.
+      * A rule names it. That is ordinary connection coalescing: a client
+        noticed two named hosts resolving to one address and reused the
+        connection, which no client asks permission for. It retries on its
+        own connection and nothing is lost.
 
     Merged into one number, every coalescing client reads as an intrusion,
     which is how an alarm stops being read at all. So they are reported as two
-    sentences with two dispositions, and the allowlisted one names the hosts --
+    sentences with two dispositions, and the named one names the hosts --
     WHICH PAIR was coalesced is the entire content of that reading, and a bare
     count cannot carry it.
     """
@@ -246,38 +249,65 @@ def _binding_fragments(status) -> list[str]:
     out = []
     unlisted = reasons.get(DROP_MISDIRECTED)
     if isinstance(unlisted, int) and unlisted:
-        out.append(
-            f"{unlisted} request(s) inside an authorised session named a host "
-            f"on NO list for this workload and were refused (421) — a guest "
-            f"reusing a session it was given to reach a name it was not. "
-            f"Nothing here is misconfigured: read this as evidence, not as a "
-            f"setting to change")
+        default = ((status.get("lists") or {}).get("default") or {})
+        if default.get("action") == "allow":
+            out.append(
+                f"{unlisted} request(s) inside an authorised session named a "
+                f"host no rule names and were refused (421) — under this "
+                f"workload's allow default that is usually a client "
+                f"coalescing two names, retried on a connection of its own")
+        else:
+            out.append(
+                f"{unlisted} request(s) inside an authorised session named a "
+                f"host NO rule names and were refused (421) — a guest "
+                f"reusing a session it was given to reach a name it was not. "
+                f"Nothing here is misconfigured: read this as evidence, not "
+                f"as a setting to change")
     listed = reasons.get(DROP_MISDIRECTED_LISTED)
     if isinstance(listed, int) and listed:
         hosts = _named_hosts(per_host.get(DROP_MISDIRECTED_LISTED))
         where = f" ({hosts})" if hosts else ""
         out.append(
-            f"{listed} request(s) reused one session across two allowlisted "
-            f"names{where} and were refused (421) — ordinary connection "
+            f"{listed} request(s) reused one session across two names "
+            f"that rules name{where} and were refused (421) — ordinary connection "
             f"coalescing, retried by the client on a connection of its own. "
             f"Benign unless that pairing is a surprise")
     return out
 
 
+def _readings_fragments(status) -> list[str]:
+    """Requests whose two readings the rules decided differently.
+
+    A method override header, or a path with an encoded or a doubled slash,
+    reads two ways, and the origin chooses which. A refusal is the inspector
+    working; the remedy, where the client is legitimate, is rules that decide
+    both readings alike.
+    """
+    split = (status.get("drop_reasons") or {}).get(DROP_READINGS_SPLIT)
+    if not isinstance(split, int) or not split:
+        return []
+    return [
+        f"{split} request(s) were refused because the rules decided two "
+        f"readings of them differently (an overridden method, or a path "
+        f"with an encoded or doubled slash) — if the client is one you "
+        f"meant to allow, write the rules so both readings are decided alike"
+    ]
+
+
 def _not_http_fragments(status) -> list[str]:
-    """Hosts that turned out not to speak HTTP, split by whether policy named them.
+    """Hosts that turned out not to speak HTTP, split by whether a rule names them.
 
     This is the operator's splice list and the only place it exists: whether a
     host speaks HTTP over 443 is not knowable from the file, only from a
     connection, which is why it is a runtime report and not a validation rule.
 
-    The split is the whole value. Plain `not HTTP` is one line from working --
-    give the host a [[vm.network.splice]] entry and it is spliced by name. A
-    host a [[vm.network.policy]] entry names is two lines, and the second is a
-    DELETION: `validate` refuses a host that is in both `splice` and `policy`,
-    so the entry whose methods and paths can never run has to go with it. That
-    second case is surfaced harder because the config states an intention the
-    wire has already contradicted, and nothing at startup could have said so.
+    The split is the whole value. Plain `not HTTP` is one rule from working:
+    a splice rule for the host. A host that some rule has as its exact host
+    takes a DELETION as well, since moatery refuses any rule but a whole-host
+    block at or inside a splice, so the rule whose methods and paths can never
+    run has to go. That second case is surfaced harder because the config
+    states an intention the wire has already contradicted, and nothing at
+    startup could have said so.
     """
     per_host = status.get("per_host") or {}
     totals = status.get("per_host_totals") or {}
@@ -295,18 +325,17 @@ def _not_http_fragments(status) -> list[str]:
         out.append(
             f"{plain} connection(s) were closed because the host did not speak "
             f"HTTP{where} — if that is what those hosts really are, each "
-            f"needs a [[vm.network.splice]] entry to pass through inspected by "
-            f"name instead")
+            f"needs a rule with action \"splice\" to pass through by name "
+            f"instead")
     governed = totals.get(DROP_NOT_HTTP_POLICY)
     if isinstance(governed, int) and governed:
         where = f" ({hosts})" if (hosts := _named_hosts(
             per_host.get(DROP_NOT_HTTP_POLICY))) else ""
         out.append(
             f"{governed} connection(s) were closed for not speaking HTTP on "
-            f"hosts a [[vm.network.policy]] entry names{where} — those "
-            f"method and path rules CAN NEVER RUN. Splicing such a host means "
-            f"deleting its policy entry too: a host in both `splice` and "
-            f"`policy` is a validate error")
+            f"hosts a rule names{where} — that rule CAN NEVER RUN. Splicing "
+            f"such a host means replacing its rules with the splice: only a "
+            f"block of every method and path may sit beside one")
     return out
 
 
@@ -637,6 +666,7 @@ def inspect_check(config, *, elements4=PROBE, elements6=PROBE,
     if status:
         for fragment in (_binding_fragments(status)
                          + _caller_identity_fragments(status)
+                         + _readings_fragments(status)
                          + _not_http_fragments(status)
                          + _credential_usage_fragments(status)
                          + _ca_fragments(status)):
@@ -649,8 +679,8 @@ def inspect_check(config, *, elements4=PROBE, elements6=PROBE,
     # reason this word is here.
     # The two substrates DEFAULT DIFFERENTLY, which is why this cannot be one
     # `net.get("tls", ...)`. A VM with no `tls` key inspects (TLS_DEFAULT);
-    # a container with no `tls` key splices unless it has policy entries, per
-    # container_effective_tls_mode(). Reading the key directly with the VM
+    # a container with no `tls` key splices unless a rule or the default
+    # needs decrypting, per container_effective_tls_mode(). Reading the key directly with the VM
     # default would tell a container operator their plaintext is being held
     # when it is not -- the exact misreport a VM-only `rules` or `drift` would make,
     # and the reason this line calls the container helper instead.

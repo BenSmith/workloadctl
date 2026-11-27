@@ -36,8 +36,8 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 FULL_STATUS = {
-    "dispositions": {"spliced": 2, "terminated": 5, "forwarded": 1,
-                     "dropped": 3},
+    "dispositions": {"spliced": 2, "terminated": 5, "allowed": 1,
+                     "blocked": 3},
     "drop_reasons": {"not allowlisted": 3, "timed out": 0, "not HTTP": 0},
     "concurrency": {"open": 1, "refused": 0},
     "internal_refusals_total": 4,
@@ -413,7 +413,7 @@ class DoctorSectionTest(unittest.TestCase):
     def test_the_section_is_rendered_for_a_filtered_workload(self):
         code, text = self._run()
         self.assertIn("Egress (inspected)", text)
-        self.assertIn("3  dropped", text)
+        self.assertIn("3  blocked", text)
 
     def test_denials_do_not_make_the_workload_unhealthy(self):
         """A guest being denied is the filter WORKING. A doctor that reported
@@ -434,7 +434,7 @@ class DoctorSectionTest(unittest.TestCase):
     def test_a_workload_never_dialled_says_so_rather_than_printing_zeros(self):
         _, text = self._run(status=None)
         self.assertIn("socket-activated", text)
-        self.assertNotIn("0  dropped", text)
+        self.assertNotIn("0  blocked", text)
 
     def test_the_enforced_digest_is_named(self):
         _, text = self._run()
@@ -443,7 +443,7 @@ class DoctorSectionTest(unittest.TestCase):
     def test_json_carries_the_figures(self):
         _, text = self._run(json_mode=True)
         egress = json.loads(text)["egress"]
-        self.assertEqual(egress["figures"]["dropped"], 3)
+        self.assertEqual(egress["figures"]["blocked"], 3)
         self.assertTrue(egress["status_present"])
 
     def test_json_egress_is_null_for_an_unfiltered_workload(self):

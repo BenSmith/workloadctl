@@ -50,7 +50,7 @@ PUBLISHED = {
     "moatery.egress_record": {
         "DROP_BROKER_UNREACHABLE", "DROP_MISDIRECTED",
         "DROP_MISDIRECTED_LISTED", "DROP_NOT_HTTP", "DROP_NOT_HTTP_POLICY",
-        "DROP_REASONS", "LOG_ID_FIELD", "LOG_REQ_FIELD", "RECORD_DECISIONS",
+        "DROP_READINGS_SPLIT", "DROP_REASONS", "LOG_ID_FIELD", "LOG_REQ_FIELD", "RECORD_DECISIONS",
         "RECORD_MODES"},
     "moatery.egress_status": {
         "BoundedCounts", "OTHER_KEY", "STATUS_TOP_N", "clear_status",
@@ -58,7 +58,7 @@ PUBLISHED = {
     "moatery.inspect_document": {
         "INSPECT_DIGEST_KEY", "TLS_DEFAULT", "TLS_MODES", "host_matches",
         "hostname_control_character", "hostname_match",
-        "inspect_policy_digest", "normalize_hostname"},
+        "inspect_policy_digest", "normalise_path", "normalize_hostname"},
     "moatery.inspect_policy": {"policy_from_document"},
     "moatery.sd_listen": {"NotSocketActivated",
                           "inherited_listening_sockets"},

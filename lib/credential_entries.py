@@ -295,7 +295,7 @@ def validate_credential_entries(net: dict, *, table: str, noun: str,
         if name in seen:
             errors.append(
                 f"[{table}].credential: {name!r} is declared twice. A "
-                f"policy entry selects a credential by name, so two blocks "
+                f"rule selects a credential by name, so two blocks "
                 f"sharing one make the selector ambiguous -- and the file "
                 f"states two placeholders for material that has one")
             continue
