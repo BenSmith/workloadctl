@@ -791,12 +791,18 @@ def guards():
         # the material. The positive half is the placeholder: it IS on the
         # line, which is what makes the negative below a measurement rather
         # than a broker that was handed nothing.
+        carrying = [t for t in loaded.split() if f"={arm.placeholder}" in t]
         record(f"{arm.name} broker line carries the placeholder",
                f"={arm.placeholder} " in loaded,
-               f"placeholder {arm.placeholder!r} not in {loaded.strip()[:200]!r}")
+               f"{carrying!r}" if carrying else
+               f"placeholder {arm.placeholder!r} not in {loaded.strip()!r}")
+        leaked = [a.name for a in ARMS if a.secret in loaded]
         record(f"{arm.name} broker line carries no secret",
-               not any(a.secret in loaded for a in ARMS),
-               f"a secret is on the loaded ExecStart= of {unit}")
+               not leaked,
+               f"{len(ARMS)} secrets checked, none on the loaded ExecStart="
+               if not leaked else
+               f"the secret of {', '.join(leaked)} is on the loaded "
+               f"ExecStart= of {unit}")
         pre = run(["systemctl", "show", "-p", "ExecStartPre", "--value", unit],
                   check=False).stdout.strip()
         record(f"{arm.name} broker has no ExecStartPre and no config file",
