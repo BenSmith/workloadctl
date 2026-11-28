@@ -16,13 +16,13 @@ import sys
 import time
 
 from cli_log import emit_result, error, info, json_enabled, warn
-from config_parser import workload_root_dir
+from config_parser import SOCKET_DIR, workload_root_dir
 import image_fetch
 from workload_lib import workload_egress_dir, workload_enabled_marker
 from workload_uid import wait_logind_release
 from run_files import workload_run_files
 from substrate import get_substrate
-from egress_policy import inspect_record_dir
+from egress_policy import inspect_record_dir, policy_dir
 from workloadctl_core import (
     WorkloadConfig,
     WorkloadManager,
@@ -390,6 +390,17 @@ def cmd_disable(args, manager: WorkloadManager):
                 failures.append(
                     f"remove {record_dir}: {e} (a later workload given uid "
                     f"{uid} will fail to start its inspector — remove manually)")
+
+        # Neither is a systemd RuntimeDirectory= that goes with the unit:
+        # ensure-user makes both, owned by the uid and group this purge frees.
+        for run_dir, what in ((SOCKET_DIR / config.name, "runtime directory"),
+                              (Path(policy_dir(config.name)), "egress policy")):
+            if run_dir.exists():
+                try:
+                    info(f"  Removing {what} {run_dir}...")
+                    shutil.rmtree(run_dir)
+                except OSError as e:
+                    failures.append(f"remove {run_dir}: {e}")
 
         if uid is None:
             success_msg = (f"✓ Workload '{args.workload}' disabled and purged "
