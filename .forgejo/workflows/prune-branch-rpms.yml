@@ -1,0 +1,28 @@
+# Empties a branch's RPM groups in this forge's RPM registry, the ones
+# test.yml's dispatch on that branch published to, one per Fedora it
+# publishes to. Only workloadctl's packages are deleted.
+
+name: prune branch RPMs
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: the branch whose RPMs are deleted (not main)
+        required: true
+
+jobs:
+  prune:
+    runs-on: native
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prune
+        env:
+          API: ${{ github.server_url }}/api/packages/${{ github.repository_owner }}/rpm
+          PACKAGES: workloadctl workloadctl-vm
+          PKG_PUBLISH_TOKEN: ${{ secrets.PKG_PUBLISH_TOKEN }}
+          BRANCH: ${{ inputs.branch }}
+        run: .forgejo/scripts/prune-branch-rpms "$BRANCH" 43 44 45

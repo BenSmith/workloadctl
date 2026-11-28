@@ -87,8 +87,14 @@ equal). A tag `vX.Y.Z` and a GitHub release make Packit build into Copr
 - `.github/workflows/test.yml`: lint and `just test`, with moatery from
   Copr.
 - `.forgejo/workflows/test.yml`: the same plus an RPM build, with main's
-  moatery from the forge's RPM registry; a push to main publishes there,
-  to the group `fedora-<version>` of each Fedora `.packit.yaml` targets.
+  moatery from the forge's RPM registry; a push or dispatch on main
+  publishes there, to the group `fedora-<version>` of each Fedora
+  `.packit.yaml` targets. A dispatch on another branch publishes to
+  `branch-<slug>-fedora-<version>` instead, the branch and commit in the
+  release (`.forgejo/scripts/branch-names`), for a hypervisor branch
+  build to install.
+- `.forgejo/workflows/prune-branch-rpms.yml` (manual) deletes a branch's
+  workloadctl RPMs from those groups.
 - `.forgejo/workflows/runtime-dev.yml`: `just test-runtime` weekly. Gate
   mode runs in the hypervisor repository.
 - `.forgejo/workflows/build-workload-images.yml` builds, scans, pushes

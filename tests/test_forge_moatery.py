@@ -73,16 +73,19 @@ class ForgeMoatery(unittest.TestCase):
         versions = re.search(r"FEDORA_VERSIONS: (.*)", text)[1].split()
         self.assertTrue(targets)
         self.assertEqual(sorted(versions), targets)
-        self.assertIn('"$PACKAGES/fedora-$v/upload"', text)
 
-    def test_a_push_or_a_dispatch_on_main_publishes(self):
+    def test_a_push_on_main_or_any_dispatch_publishes(self):
         """A dispatch that passed once published nothing, and left the
-        groups without workloadctl, when the step ran only on a push."""
+        groups without workloadctl, when the step ran only on a push. The
+        step has no condition of its own: pushes run the workflow on main
+        alone, and branch-names sends a dispatch off main to that
+        branch's groups."""
         text = (REPO_ROOT / ".forgejo" / "workflows" / "test.yml").read_text()
         step = text[text.index("- name: Publish RPMs"):]
-        self.assertTrue(step.split("\n")[1].endswith(
-            "if: github.ref == 'refs/heads/main'"), step.split("\n")[1])
-        self.assertRegex(text, r"\non:\n(?:  .*\n)*  workflow_dispatch:")
+        self.assertNotRegex(step.split("\n      - name:")[0], r"\n\s+if:")
+        on = re.search(r"\non:\n((?:  .*\n)+)", text)[1]
+        self.assertEqual(on, "  workflow_dispatch:\n  push:\n"
+                             "    branches: [main]\n")
 
     def test_metadata_the_registry_key_did_not_sign_is_refused(self):
         """The packages are unsigned: gpgcheck would refuse every one, and

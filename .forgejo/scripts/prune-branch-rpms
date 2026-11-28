@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Usage: prune-branch-rpms.sh BRANCH FEDORA...
+#
+# Deletes every PACKAGES (space-separated names) RPM from BRANCH's
+# registry group for each FEDORA, then fails if any is left. A group the
+# registry does not have is skipped. Another repository's packages can
+# share the group, a branch of the same name there, and are left alone.
+#
+# Env: API (<server>/api/packages/<owner>/rpm), PACKAGES,
+# PKG_PUBLISH_TOKEN.
+set -euo pipefail
+branch=$1
+shift
+if [ -z "$branch" ] || [ "$branch" = main ]; then
+    echo "::error::only a branch other than main is pruned"
+    exit 1
+fi
+here=$(dirname "$0")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+auth=(-H "Authorization: token ${PKG_PUBLISH_TOKEN}")
+
+# The group's PACKAGES entries as name/version/arch, one per line; status
+# 4 when the group is not there.
+entries() {
+    local code
+    code=$(curl -sS -o "$tmp/primary.xml.gz" -w '%{http_code}' "${auth[@]}" \
+        "$API/$1/repodata/primary.xml.gz")
+    case $code in
+        200) ;;
+        404) return 4 ;;
+        *) echo "::error::reading $1: HTTP $code" >&2; return 1 ;;
+    esac
+    python3 -I -c '
+import gzip, sys, xml.etree.ElementTree as ET
+names = sys.argv[2].split()
+for e in ET.parse(gzip.open(sys.argv[1])).iter():
+    if e.tag.rpartition("}")[2] != "location":
+        continue
+    kind, name, version, arch, _ = e.get("href").split("/")
+    if kind != "package":
+        sys.exit("unexpected href " + e.get("href"))
+    if name in names:
+        print(f"{name}/{version}/{arch}")
+' "$tmp/primary.xml.gz" "$PACKAGES"
+}
+
+failed=0
+for fedora; do
+    group=$("$here/branch-names" "$branch" "" "$fedora" | sed -n 's/^GROUP=//p')
+    status=0
+    entries "$group" > "$tmp/entries" || status=$?
+    if [ "$status" = 4 ]; then
+        echo "$group: not in the registry, skipped"
+        continue
+    fi
+    [ "$status" = 0 ] || { failed=1; continue; }
+    while read -r entry; do
+        code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${auth[@]}" \
+            "$API/$group/package/$entry")
+        if [ "$code" = 204 ]; then
+            echo "$group: deleted $entry"
+        else
+            echo "::error::$group: deleting $entry: HTTP $code"
+            failed=1
+        fi
+    done < "$tmp/entries"
+    status=0
+    entries "$group" > "$tmp/entries" || status=$?
+    if [ "$status" = 0 ] && [ -s "$tmp/entries" ]; then
+        echo "::error::$group still lists:"
+        cat "$tmp/entries"
+        failed=1
+    elif [ "$status" != 0 ] && [ "$status" != 4 ]; then
+        failed=1
+    fi
+done
+exit "$failed"

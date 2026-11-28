@@ -201,7 +201,8 @@ lint-containerfiles:
 rpm-build:
   #!/usr/bin/env bash
   set -euo pipefail
-  serial="$(date +%Y%m%d%H%M%S)"
+  # BRANCH_RELEASE, when set, names a branch build in the release.
+  serial="$(date +%Y%m%d%H%M%S)${BRANCH_RELEASE:+.$BRANCH_RELEASE}"
   version="$(cat VERSION)"
   tarball="rpmbuild/SOURCES/workloadctl-${version}.tar.gz"
   vcs=()
