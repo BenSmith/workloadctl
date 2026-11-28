@@ -550,10 +550,10 @@ class PurgeRemovesTheEgressRecordTest(unittest.TestCase):
     holds the uid rather than by the name on the directory.
     """
 
-    def _purge(self, record_root, egress_root=None, socket_root=None):
+    def _purge(self, record_root, egress_root=None, policy_root=None):
         run = Path(tempfile.mkdtemp())
         egress_root = egress_root or Path(tempfile.mkdtemp())
-        socket_root = socket_root or Path(tempfile.mkdtemp())
+        policy_root = policy_root or Path(tempfile.mkdtemp())
         with _Env(FILTERED_TOML, 'rr') as (config, _env_dir):
             record_dir = record_root / 'rr'
             record_dir.mkdir(parents=True)
@@ -575,9 +575,8 @@ class PurgeRemovesTheEgressRecordTest(unittest.TestCase):
                               lambda name: record_root / name), \
                  patch.object(cmd_disable, 'workload_egress_dir',
                               lambda name: egress_root / name), \
-                 patch.object(cmd_disable, 'SOCKET_DIR', socket_root), \
                  patch.object(cmd_disable, 'policy_dir',
-                              lambda name: str(socket_root / '_policy' / name)), \
+                              lambda name: str(policy_root / name)), \
                  patch.object(VMSubstrate, 'teardown', MagicMock(return_value=[])), \
                  patch.object(cmd_disable, 'workload_enabled_marker',
                               MagicMock(return_value=MagicMock())), \
@@ -608,21 +607,28 @@ class PurgeRemovesTheEgressRecordTest(unittest.TestCase):
         self.assertFalse((egress / 'rr').exists())
         self.assertTrue((egress / 'rr-other').exists())
 
-    def test_purge_removes_the_runtime_and_policy_dirs(self):
-        """ensure-user makes both by hand, so no unit's stop removes them;
-        left behind, the next workload given the freed uid owns the runtime
-        dir and its group reads the policy."""
-        sock = Path(tempfile.mkdtemp())
-        for d in ('rr', 'rr-other', '_policy/rr', '_policy/rr-other'):
-            (sock / d).mkdir(parents=True)
-        (sock / '_policy' / 'rr' / 'inspect.json').write_text("{}")
-        self._purge(Path(tempfile.mkdtemp()), socket_root=sock)
-        self.assertFalse((sock / 'rr').exists())
-        self.assertFalse((sock / '_policy' / 'rr').exists())
-        self.assertTrue((sock / 'rr-other').exists())
-        self.assertTrue((sock / '_policy' / 'rr-other').exists())
-        self.assertTrue((sock / '_policy').exists(),
+    def test_purge_removes_the_policy_dir(self):
+        """ensure-user makes it and no unit's stop removes it; left behind,
+        the next workload given the freed gid reads this one's policy."""
+        root = Path(tempfile.mkdtemp())
+        for d in ('rr', 'rr-other'):
+            (root / d).mkdir()
+        (root / 'rr' / 'inspect.json').write_text("{}")
+        self._purge(Path(tempfile.mkdtemp()), policy_root=root)
+        self.assertFalse((root / 'rr').exists())
+        self.assertTrue((root / 'rr-other').exists())
+        self.assertTrue(root.exists(),
                         "the shared policy root is every workload's parent")
+
+    def test_the_plan_names_the_policy_dir(self):
+        """The plan promises that what it doesn't list, purge won't touch."""
+        root = Path(tempfile.mkdtemp())
+        (root / 'rr').mkdir()
+        with _Env(FILTERED_TOML, 'rr') as (config, _env_dir), \
+             patch.object(cmd_disable, 'policy_dir',
+                          lambda name: str(root / name)):
+            lines = cmd_disable._disable_plan(config, MagicMock(), purge=True)
+        self.assertIn(f"remove egress policy: {root / 'rr'}", lines)
 
 
 class TestDisableStopsWholeTopology(unittest.TestCase):

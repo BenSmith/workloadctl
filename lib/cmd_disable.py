@@ -16,7 +16,7 @@ import sys
 import time
 
 from cli_log import emit_result, error, info, json_enabled, warn
-from config_parser import SOCKET_DIR, workload_root_dir
+from config_parser import workload_root_dir
 import image_fetch
 from workload_lib import workload_egress_dir, workload_enabled_marker
 from workload_uid import wait_logind_release
@@ -144,6 +144,9 @@ def _disable_plan(config: WorkloadConfig, manager: WorkloadManager, purge: bool)
         egress_dir = workload_egress_dir(config.name)
         if egress_dir.exists():
             lines.append(f"remove egress CA and caches: {egress_dir}")
+        policy = Path(policy_dir(config.name))
+        if policy.exists():
+            lines.append(f"remove egress policy: {policy}")
     else:
         if user_present:
             lines.append(f"stop lingering user manager for {config.username}")
@@ -391,16 +394,15 @@ def cmd_disable(args, manager: WorkloadManager):
                     f"remove {record_dir}: {e} (a later workload given uid "
                     f"{uid} will fail to start its inspector — remove manually)")
 
-        # Neither is a systemd RuntimeDirectory= that goes with the unit:
-        # ensure-user makes both, owned by the uid and group this purge frees.
-        for run_dir, what in ((SOCKET_DIR / config.name, "runtime directory"),
-                              (Path(policy_dir(config.name)), "egress policy")):
-            if run_dir.exists():
-                try:
-                    info(f"  Removing {what} {run_dir}...")
-                    shutil.rmtree(run_dir)
-                except OSError as e:
-                    failures.append(f"remove {run_dir}: {e}")
+        # ensure-user makes it, readable by the group this purge frees, and no
+        # unit's stop removes it.
+        policy = Path(policy_dir(config.name))
+        if policy.exists():
+            try:
+                info(f"  Removing egress policy {policy}...")
+                shutil.rmtree(policy)
+            except OSError as e:
+                failures.append(f"remove {policy}: {e}")
 
         if uid is None:
             success_msg = (f"✓ Workload '{args.workload}' disabled and purged "
