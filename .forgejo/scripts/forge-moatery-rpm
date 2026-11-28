@@ -3,19 +3,24 @@
 # registry its main publishes to, to DEST. The homelab's images ship this
 # moatery beside main's workloadctl, so the Forgejo workflows test against
 # it. moatery installs into its Fedora's Python, so the registry holds a
-# build per Fedora, in the group fedora-<version>.
+# build per Fedora, in the group fedora-<version>. With BRANCH, the build a
+# dispatch of moatery's CI on that branch published instead, from the group
+# branch-names gives it for this Fedora.
 #
 # The registry signs its metadata, not its packages: dnf refuses metadata
 # the registry's key (.forgejo/rpm-registry.gpg) did not sign, and a package
 # whose checksum is not the one the metadata names.
 #
-#   .forgejo/scripts/forge-moatery-rpm "$SERVER/api/packages/$OWNER/rpm" DEST
+#   .forgejo/scripts/forge-moatery-rpm "$SERVER/api/packages/$OWNER/rpm" DEST [BRANCH]
 set -euo pipefail
-[ "$#" -eq 2 ] || { echo "usage: $0 REPO DEST" >&2; exit 2; }
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || {
+  echo "usage: $0 REPO DEST [BRANCH]" >&2; exit 2; }
 dest=$2
+here=$(dirname "$(realpath "$0")")
 . /etc/os-release
-repo=$1/fedora-$VERSION_ID
-key=$(realpath "$(dirname "$(realpath "$0")")/../rpm-registry.gpg")
+group=$("$here/branch-names" "${3:-main}" "" "$VERSION_ID" | sed -n 's/^GROUP=//p')
+repo=$1/$group
+key=$(realpath "$here/../rpm-registry.gpg")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # A repository dnf cannot load is otherwise skipped, and then holds nothing.

@@ -2,6 +2,12 @@ name: test
 
 on:
   workflow_dispatch:
+    inputs:
+      moatery_branch:
+        description: 'moatery branch whose dispatched build the tests run against; empty is main'
+        required: false
+        default: ''
+        type: string
   push:
     branches: [main]
 
@@ -30,15 +36,23 @@ jobs:
           just --version
 
       # workloadctl requires moatery, and the unit suite imports it: main's,
-      # from this forge's RPM registry, its metadata's signature checked.
+      # or the moatery branch the dispatch names, from this forge's RPM
+      # registry, its metadata's signature checked. The runner keeps what
+      # the last run installed, so the step checks it holds this one.
       - name: Install moatery
         env:
           REPO: ${{ github.server_url }}/api/packages/${{ github.repository_owner }}/rpm
+          MOATERY_BRANCH: ${{ inputs.moatery_branch }}
         run: |
           rpm=$(mktemp --suffix=.rpm)
-          sudo .forgejo/scripts/forge-moatery-rpm "$REPO" "$rpm"
+          sudo .forgejo/scripts/forge-moatery-rpm "$REPO" "$rpm" "$MOATERY_BRANCH"
           sudo dnf install -y "$rpm"
+          want=$(rpm -qp "$rpm")
           sudo rm -f "$rpm"
+          if [ "$(rpm -q moatery)" != "$want" ]; then
+            echo "::error::installed $(rpm -q moatery), not $want"
+            exit 1
+          fi
 
       # The unit suite runs as a non-root user, exactly as it does on the gate
       # host. Run as root on this runner, the suite writes real

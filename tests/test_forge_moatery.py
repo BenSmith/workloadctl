@@ -41,10 +41,10 @@ class ForgeMoatery(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         self.path = f"{bin_dir}:{os.environ['PATH']}"
 
-    def fetch(self, **extra):
+    def fetch(self, *branch, **extra):
         dest = self.work / "moatery.rpm"
         done = subprocess.run(
-            [str(SCRIPT), "https://forge.example/rpm", str(dest)],
+            [str(SCRIPT), "https://forge.example/rpm", str(dest), *branch],
             env={**os.environ, "PATH": self.path,
                  "STUB_ARGS": str(self.work / "dnf-args"), **extra},
             capture_output=True, text=True)
@@ -57,13 +57,28 @@ class ForgeMoatery(unittest.TestCase):
 
     def test_the_group_is_this_hosts_fedoras(self):
         """moatery installs into its Fedora's Python: a Fedora 45 host
-        (Python 3.15) cannot install the Fedora 44 build."""
+        (Python 3.15) cannot install the Fedora 44 build. No branch, or
+        an empty one as a push passes, is main's."""
         release = Path("/etc/os-release").read_text()
         version = re.search(r'^VERSION_ID="?([^"\n]*)"?$', release, re.M)[1]
-        done, _ = self.fetch()
+        for branch in ((), ("",), ("main",)):
+            with self.subTest(branch=branch):
+                done, _ = self.fetch(*branch)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(
+                    f"--repofrompath=forge,https://forge.example/rpm/fedora-{version} ",
+                    (self.work / "dnf-args").read_text())
+
+    def test_a_branch_is_read_from_its_group_for_this_fedora(self):
+        """The branch build moatery's dispatch published: a workloadctl
+        branch that needs it fails every import against main's."""
+        release = Path("/etc/os-release").read_text()
+        version = re.search(r'^VERSION_ID="?([^"\n]*)"?$', release, re.M)[1]
+        done, _ = self.fetch("Filters/design")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn(
-            f"--repofrompath=forge,https://forge.example/rpm/fedora-{version} ",
+            "--repofrompath=forge,https://forge.example/rpm/"
+            f"branch-filters-design-fedora-{version} ",
             (self.work / "dnf-args").read_text())
 
     def test_main_publishes_to_every_copr_targets_group(self):
@@ -84,8 +99,8 @@ class ForgeMoatery(unittest.TestCase):
         step = text[text.index("- name: Publish RPMs"):]
         self.assertNotRegex(step.split("\n      - name:")[0], r"\n\s+if:")
         on = re.search(r"\non:\n((?:  .*\n)+)", text)[1]
-        self.assertEqual(on, "  workflow_dispatch:\n  push:\n"
-                             "    branches: [main]\n")
+        self.assertRegex(on, r"\A  workflow_dispatch:\n(?:    .*\n)*"
+                             r"  push:\n    branches: \[main\]\n\Z")
 
     def test_metadata_the_registry_key_did_not_sign_is_refused(self):
         """The packages are unsigned: gpgcheck would refuse every one, and
@@ -110,7 +125,8 @@ class ForgeMoatery(unittest.TestCase):
 
     def test_the_forgejo_unit_suite_and_dev_rung_fetch_it(self):
         for workflow, call in (
-                ("test.yml", 'forge-moatery-rpm "$REPO" "$rpm"'),
+                ("test.yml",
+                 'forge-moatery-rpm "$REPO" "$rpm" "$MOATERY_BRANCH"'),
                 ("runtime-dev.yml",
                  'forge-moatery-rpm "$REPO" "$WLRT_MOATERY_RPM"')):
             with self.subTest(workflow=workflow):
@@ -118,6 +134,17 @@ class ForgeMoatery(unittest.TestCase):
                 self.assertIn(call, text)
                 self.assertIn(REPO, text)
                 self.assertNotIn("just moatery-rpm", text)
+
+    def test_the_unit_suite_runs_on_the_moatery_it_fetched(self):
+        """The runner keeps the moatery the last run installed: a branch's
+        left there must not stand in for main's, or the other way."""
+        text = (REPO_ROOT / ".forgejo" / "workflows" / "test.yml").read_text()
+        step = text[text.index("- name: Install moatery"):]
+        step = step.split("\n      - name: ")[0]
+        self.assertIn("MOATERY_BRANCH: ${{ inputs.moatery_branch }}", step)
+        self.assertIn('want=$(rpm -qp "$rpm")', step)
+        self.assertIn('if [ "$(rpm -q moatery)" != "$want" ]; then', step)
+        self.assertLess(step.index("want=$("), step.index('sudo rm -f "$rpm"'))
 
 
 if __name__ == "__main__":
