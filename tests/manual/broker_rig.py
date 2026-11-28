@@ -210,10 +210,8 @@ class Arm:
 ARMS = [
     Arm("wlbrk-a", credential="key-a", placeholder="PLACEHOLDER-A",
         secret="SECRET-WLBRK-A"),
-    # The provider convention the generated config could not express until the
-    # keys existed: every instance ran `x-api-key: {secret}`, so an
-    # OpenAI-shaped provider answered 401 on a request the inspector had
-    # recorded as fully authorised and brokered.
+    # The OpenAI-shaped convention, so one arm proves `auth_header` and
+    # `auth_format` reach the broker and the other proves its defaults.
     Arm("wlbrk-b", credential="key-b", placeholder="PLACEHOLDER-B",
         secret="SECRET-WLBRK-B",
         auth_header="Authorization", auth_format="Bearer {secret}",
@@ -887,6 +885,68 @@ def claim_1_and_4():
            f"a={seen['wlbrk-a']!r} b={seen['wlbrk-b']!r}")
 
 
+# Under the arms' `GET /v1/*` rule, so the request is allowed and brokered;
+# the stub answers 401 here and 200 everywhere else.
+UNAUTHORIZED_PATH = "/v1/unauthorized/"
+# The listener's STATUS_INTERVAL plus slack: the document `diagnose` reads is
+# rewritten on that cadence, so a read sooner sees the counts from before.
+STATUS_SETTLE = 36
+
+
+def sentence(text, phrase):
+    """The `; `-joined piece of `diagnose` output that carries `phrase`."""
+    for line in text.splitlines():
+        for piece in line.split("; "):
+            if phrase in piece:
+                return piece.strip()
+    return ""
+
+
+def diagnose_reads_the_lists():
+    """`diagnose` explains a drop by the lists the listener reports loading.
+
+    Two of its sentences are chosen off the inspector's own document: the
+    provider-refused one is gated on `lists.credentials`, and the 421 one is
+    worded by `lists.default`. An empty or renamed key silences the first and
+    flips the second to the block-default wording, which only an allow-default
+    arm shows, so the 421 is sent from that one.
+    """
+    say("== diagnose, against the lists the listener loaded ==")
+    arm, other = ARMS
+    r = guest(arm.name,
+              CURL + f'-H "{arm.header}: ${GUEST_ENV}" '
+              f'https://{PROVIDER}{UNAUTHORIZED_PATH}x')
+    _body, code, rc = parse(r)
+    record(f"{arm.name}'s brokered request is answered 401 by the provider",
+           code == "401", f"rc={rc} http={code}")
+    assert other.default_allow
+    r = guest(other.name,
+              CURL + f"--http1.1 -H 'Host: {UNKNOWN_HOST}' "
+              f"https://{PROVIDER}{KEYLESS_PATH}")
+    _body, code, rc = parse(r)
+    record(f"{other.name}: a request naming another host inside a session is "
+           f"refused 421",
+           code == "421", f"Host {UNKNOWN_HOST} on {PROVIDER}'s session -> "
+           f"rc={rc} http={code}")
+    say(f"  waiting {STATUS_SETTLE}s for the status write ...")
+    time.sleep(STATUS_SETTLE)
+    lines, misdirected = {}, ""
+    for a in ARMS:
+        p = run(["workloadctl", "diagnose", a.name], check=False, timeout=300)
+        lines[a.name] = sentence(p.stdout, "answered 401/403 by the origin")
+        if a is other:
+            misdirected = sentence(p.stdout, "refused (421)")
+    record(f"diagnose names the refusal and the credential on {arm.name}",
+           arm.credential in lines[arm.name],
+           lines[arm.name][:200] or f"no 401/403 sentence for {arm.name}")
+    record(f"diagnose says nothing of it on {other.name}, which was not refused",
+           not lines[other.name],
+           lines[other.name][:200] or "no 401/403 sentence")
+    record(f"diagnose words {other.name}'s 421 by its allow default",
+           "under this workload's allow default" in misdirected,
+           misdirected[:200] or "no 421 sentence")
+
+
 def credential_id(arm):
     """The id this arm's broker holds for PROVIDER, off its loaded `--host`.
 
@@ -1204,6 +1264,7 @@ def main():
         claim_3(addresses)
         claim_5()
         the_record()
+        diagnose_reads_the_lists()
         selinux(since)
     finally:
         if args.keep:

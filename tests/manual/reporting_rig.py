@@ -58,13 +58,16 @@ NAME = "wlrep-probe"
 # is only a finding if some other workload in the same run got some.
 PLAIN = "wlrep-plain"
 
-# Three hosts, and each is decided a different way:
+# Four hosts, and each is decided a different way:
 #   ALLOWED   one rule allows every request to it, so that rule decides it.
 #   GOVERNED  two rules, one per method and path, so it is decided request by
 #             request; the report must print BOTH.
+#   SPLICED   one splice rule, so its bytes are relayed undecrypted; it needs a
+#             live upstream of its own for `spliced` to count it.
 #   UNLISTED  no rule names it, so `default` (a block) decides it.
 ALLOWED = "example.com"
 GOVERNED = "api.example.com"
+SPLICED = "example.org"
 UNLISTED = "unlisted.invalid"
 
 # A routable-looking literal the unlisted probe is pointed at with --resolve.
@@ -80,6 +83,9 @@ PROBE_ADDR = "93.184.216.34"
 # learned this the hard way and the note is repeated rather than cited because
 # a rig that has to be read alongside another rig to be safe is not safe.
 STATUS_INTERVAL = 30.0
+# The per-request record of NAME. Made immutable for one request so a write
+# fails: `record_failures` is 0 when healthy and when unread alike.
+RECORD = Path("/var/log/workloadctl/egress") / NAME / "requests.log"
 STATUS_SETTLE = STATUS_INTERVAL + 6
 
 EXPORTER = "/usr/libexec/workloadctl/workload-exporter"
@@ -218,6 +224,13 @@ def toml_for(arm):
         f'host = "{GOVERNED}"',
         'path = "/v2/*"',
         'action = "allow"',
+        "",
+        "[[vm.network.rule]]",
+        'method = "*"',
+        f'host = "{SPLICED}"',
+        'path = "*"',
+        'action = "splice"',
+        'reason = "the rig counts a spliced connection"',
     ]
     return "\n".join(lines) + "\n"
 
@@ -292,6 +305,12 @@ def drive_traffic():
         # blocked counter would stay at zero. Every egress port is
         # redirected, so any address reaches the listener and the SNI decides.
         ("unlisted", f"--resolve {UNLISTED}:443:{PROBE_ADDR} https://{UNLISTED}/"),
+        # Relayed undecrypted to a real origin, so the guest sees its 200.
+        ("spliced", f"https://{SPLICED}/"),
+        # A session minted for ALLOWED, asked for a name no rule writes: the
+        # binding refuses it 421, which is the drop `diagnose` explains by
+        # reading `lists.default`.
+        ("misdirected", f"--http1.1 -H 'Host: {UNLISTED}' https://{ALLOWED}/"),
     ):
         p = guest(f"curl -sS -o /dev/null -m 25 -w '%{{http_code}}' {script} "
                   f"2>&1 | tail -1")
@@ -318,8 +337,37 @@ def drive_traffic():
            and codes.get("unlisted") == "403",
            f"governed={codes.get('governed-permitted')} "
            f"unlisted={codes.get('unlisted')}")
+    record("a spliced host with a live upstream is relayed",
+           codes.get("spliced") == "200",
+           f"{SPLICED} -> {codes.get('spliced')}")
+    record("a request naming another host inside a session is refused 421",
+           codes.get("misdirected") == "421",
+           f"Host {UNLISTED} on {ALLOWED}'s session -> "
+           f"{codes.get('misdirected')}")
+    refuse_one_record()
     say(f"  waiting {STATUS_SETTLE:.0f}s for the status write ...")
     time.sleep(STATUS_SETTLE)
+
+
+def refuse_one_record():
+    """One request whose record the log refuses, so `record_failures` moves.
+
+    The listener holds the file open, so HUP makes it reopen, which is where
+    the immutable flag bites; the next write after the flag is cleared opens
+    it again.
+    """
+    p = run(["chattr", "+i", str(RECORD)], check=False)
+    record("the record file was made immutable",
+           p.returncode == 0, f"rc={p.returncode} {p.stderr.strip()[:120]}")
+    try:
+        run(["systemctl", "kill", "--kill-whom=main", "-s", "HUP",
+             f"workload-{NAME}-inspect.service"], check=False)
+        p = guest(f"curl -sS -o /dev/null -m 25 -w '%{{http_code}}' "
+                  f"https://{ALLOWED}/ 2>&1 | tail -1")
+        say(f"  allowed, record refused: rc={p.returncode} "
+            f"{p.stdout.strip()[:60]}")
+    finally:
+        run(["chattr", "-i", str(RECORD)], check=False)
 
 
 # --- rules ---------------------------------------------------------------
@@ -388,6 +436,15 @@ def rules_checks():
 
 # --- doctor --------------------------------------------------------------
 
+def sentence(text, phrase):
+    """The `; `-joined piece of `diagnose` output that carries `phrase`."""
+    for line in text.splitlines():
+        for piece in line.split("; "):
+            if phrase in piece:
+                return piece.strip()
+    return ""
+
+
 def doctor_figures():
     """doctor's egress figures for NAME, as JSON. Also the doctor assertions."""
     say("== doctor's egress section ==")
@@ -412,6 +469,17 @@ def doctor_figures():
            figs.get("drops_total", 0) > 0,
            f"drops_total={figs.get('drops_total')} "
            f"reasons={ {k: v for k, v in (egress.get('drop_reasons') or {}).items() if v} }")
+    # One row per disposition the probes drove. A reader of either key stuck
+    # at zero passes the comparison with the exporter, which reads the same.
+    for key, why in (("allowed", f"{ALLOWED} answered 200"),
+                     ("spliced", f"{SPLICED} was spliced")):
+        record(f"`{key}` counted the request that was {key}",
+               isinstance(figs.get(key), int) and figs[key] > 0,
+               f"{key}={figs.get(key)} ({why})")
+    record("`record_failures` counted the record the log refused",
+           isinstance(figs.get("record_failures"), int)
+           and figs["record_failures"] > 0,
+           f"record_failures={figs.get('record_failures')}")
     record("the minter reported, because this workload terminates",
            "mints" in figs,
            f"mints={figs.get('mints')} hits={figs.get('hits')}")
@@ -436,6 +504,15 @@ def doctor_figures():
            not unhealthy_for_drops,
            next((ln for ln in text.splitlines() if ln.startswith("Overall:")),
                 "(no verdict line)"))
+
+    # The drop reaches diagnose's explanation. Which wording `lists.default`
+    # picks is broker_rig's row: under this block default a missing key reads
+    # the same.
+    p = cli("diagnose", NAME, timeout=300)
+    note = sentence(p.stdout, "refused (421)")
+    record("diagnose explains the 421 as a name the guest was not given",
+           "host NO rule names" in note,
+           note[:200] or "no 421 sentence")
 
     p = cli("doctor", PLAIN, "--json", timeout=300)
     try:
@@ -497,6 +574,11 @@ def exporter_checks(doctor_figs):
     reasons = [lbl for (m, lbl) in samples
                if m == "workload_vm_inspect_drop_events_total"
                and f'workload="{NAME}"' in lbl]
+    failures = samples.get(("workload_vm_inspect_record_failures_total",
+                            f'workload="{NAME}"'))
+    record("the refused record is on the wire",
+           failures is not None and int(failures) > 0,
+           f"record_failures_total={failures}")
     record("the drop breakdown reaches the wire with its reason label",
            bool(reasons),
            f"{len(reasons)} reason series, e.g. {reasons[0] if reasons else '-'}")

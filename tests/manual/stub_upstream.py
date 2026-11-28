@@ -25,6 +25,7 @@ BIND = os.environ.get("STUB_BIND", "127.0.0.1")
 # exercises the actual verified-TLS path instead of a bypass of it.
 CERT = sys.argv[2] if len(sys.argv) > 2 else None
 KEY = sys.argv[3] if len(sys.argv) > 3 else None
+UNAUTHORIZED = "/v1/unauthorized/"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -39,7 +40,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "authorization": self.headers.get("authorization", ""),
             "x-api-key": self.headers.get("x-api-key", ""),
         }).encode()
-        self.send_response(200)
+        # A provider refusing the key, for a rig asserting what is reported
+        # when every layer of ours succeeded and the origin still said no.
+        self.send_response(401 if self.path.startswith(UNAUTHORIZED) else 200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
