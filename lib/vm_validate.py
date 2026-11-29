@@ -17,11 +17,11 @@ from pathlib import PurePosixPath
 from config_parser import parse_volume_spec
 from vm_defs import (
     EGRESS_DEFAULT,
-    REGISTRATION_DOMAIN_PARENTS,
     SEED_PROVIDES_CHOICES,
     parse_memory_mib,
     parse_vm_port,
 )
+from rules_validate import registrable_wildcard_warnings
 from vm_egress_validate import validate_egress
 from workload_addr import reserved_range
 
@@ -31,21 +31,6 @@ VM_NETWORK_KEYS = (
 # Refused by name below or in validate_egress, each with its remedy.
 VM_NETWORK_NAMED = ("broker", "subnet", "dns", "http2")
 
-
-def _registration_domain_parent(pattern: str) -> str | None:
-    """The registration-domain parent this pattern wildcards under, or None.
-
-    Only a leading `*.` counts. `*.github.io` lets the GUEST pick the label, so
-    the allowlist authorises a name it never saw and the inspector's own
-    upstream lookup carries it to a nameserver somebody else controls — which
-    is both the exfiltration channel the responder's synthesis removes and the route by
-    which an allowlisted name points inside the LAN. `pages.github.io` names one
-    site and is fine.
-    """
-    if not pattern.startswith("*."):
-        return None
-    parent = pattern[2:]
-    return parent if parent in REGISTRATION_DOMAIN_PARENTS else None
 
 
 def vm_network_warnings(net: dict) -> list[str]:
@@ -61,24 +46,7 @@ def vm_network_warnings(net: dict) -> list[str]:
         return warnings
     egress = net.get("egress", EGRESS_DEFAULT)
 
-    for key in ("internal", "rule"):
-        entries = net.get(key, [])
-        if not isinstance(entries, list):
-            continue
-        for item in entries:
-            if isinstance(item, dict) and item.get("action") == "block":
-                continue
-            pattern = item.get("host") if isinstance(item, dict) else item
-            if not isinstance(pattern, str):
-                continue
-            parent = _registration_domain_parent(pattern.strip())
-            if parent:
-                warnings.append(
-                    f"[vm.network].{key} pattern {pattern!r} wildcards under "
-                    f"{parent}, where anyone can register a label — the guest "
-                    f"picks the name, the allowlist authorises it, and the "
-                    f"lookup reaches a nameserver somebody else controls. "
-                    f"Name the hosts you need instead, if you can.")
+    warnings.extend(registrable_wildcard_warnings(net, "[vm.network]"))
 
     if egress == "filtered" and net.get("resolver") == "none":
         # The coherent case: address-keyed `allow` elements only, reached

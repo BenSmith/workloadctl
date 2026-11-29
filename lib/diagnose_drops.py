@@ -6,6 +6,7 @@ connection with its uid (nftables/workload-filter.nft). This reads both. A share
 backstop rule after each catches a filtered uid with no element: anything on
 it is a wiring fault in some workload's arming.
 """
+import ipaddress
 import subprocess
 
 from container_network_config import HOST_NAMES, container_uses_inspect
@@ -18,6 +19,7 @@ from nft import nft_json
 from nft_constants import (NFT_BACKSTOP, NFT_QUIC_BACKSTOP, NFT_SET_DROPPED,
                            NFT_SET_QUIC, NFT_TABLE)
 from vm_defs import EGRESS_DEFAULT
+from workload_addr import allow_reserved_reason
 
 TOP = 5
 
@@ -63,6 +65,12 @@ def remedy(config, dest, host) -> str:
             and dest.port is not None:
         return (f"the host itself: [network] host_ports = [{dest.port}], "
                 f"and dial host.containers.internal")
+    try:
+        reserved = allow_reserved_reason(ipaddress.ip_address(dest.address))
+    except ValueError:
+        reserved = None
+    if reserved is not None:
+        return f"no allow entry can admit it: {reserved}"
     table = "[[vm.network.allow]]" if config.is_vm else "[[network.allow]]"
     port = dest.port if dest.port is not None else "PORT"
     return (f'{table} address = "{dest.address}", port = {port}, '

@@ -2936,6 +2936,14 @@ class TestRung2Warnings(unittest.TestCase):
                 self.assertTrue(any("register a label" in w
                                     for w in self._warn(net)), net)
 
+    def test_a_filtered_container_is_warned_alike(self):
+        from validation import collect_config_warnings
+        warnings = collect_config_warnings(
+            {"workload": {"name": "web"}, "image": "x",
+             "network": {"rule": [rule("*.github.io")]}})
+        self.assertTrue(any("[network].rule" in w and "register a label" in w
+                            for w in warnings), warnings)
+
     def test_it_is_never_an_error(self):
         """The list cannot be exhaustive.
 

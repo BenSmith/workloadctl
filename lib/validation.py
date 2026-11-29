@@ -24,6 +24,7 @@ from workload_lib import (
 from container_validate import (
     validate_container_network, validate_publish_ports,
 )
+from rules_validate import registrable_wildcard_warnings
 from vm_validate import validate_vm_config, vm_network_warnings
 from workload_seccomp import validate_seccomp
 from kernel_modules import validate_kernel_modules
@@ -605,6 +606,10 @@ def collect_config_warnings(config: dict, known_workload_names=None) -> list[str
         warnings.append(
             "workload-level [network].ports is ignored in bridge mode; publish "
             "ports per container under [containers.network]")
+
+    if container_uses_inspect(config):
+        warnings.extend(registrable_wildcard_warnings(
+            config.get("network", {}), "[network]"))
 
     # The container twin of vm_network_warnings' port-53 `allow` warning.
     if container_uses_resolve(config):

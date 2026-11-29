@@ -62,5 +62,5 @@ def destinations(lines, uid: int) -> list[Destination]:
 def describe(d: Destination) -> str:
     where = (f"[{d.address}]" if ":" in d.address else d.address)
     port = f":{d.port}" if d.port is not None else ""
-    last = datetime.fromtimestamp(d.last_seen).strftime("%H:%M:%S")
+    last = datetime.fromtimestamp(d.last_seen).strftime("%Y-%m-%d %H:%M:%S")
     return f"{d.proto} {where}{port} x{d.count} (last {last})"

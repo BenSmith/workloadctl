@@ -57,6 +57,11 @@ class TestDestinations(unittest.TestCase):
         d = destinations([UDP6], 10001)[0]
         self.assertTrue(describe(d).startswith("udp [2001:db8::5]:123 x1"))
 
+    def test_the_last_attempt_carries_its_date(self):
+        """The journal reaches back to the unit's start, which can be days."""
+        d = destinations([UDP6], 10001)[0]
+        self.assertRegex(describe(d), r"\(last \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)$")
+
 
 if __name__ == "__main__":
     unittest.main()

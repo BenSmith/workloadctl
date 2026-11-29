@@ -20,6 +20,7 @@ from egress_policy import (
     render_rules,
 )
 from moatery.inspect_document import host_matches, normalize_hostname
+from vm_defs import REGISTRATION_DOMAIN_PARENTS
 from moatery.inspect_policy import policy_from_document
 
 RULE_TABLE_KEYS = RuleEntry._fields
@@ -156,3 +157,46 @@ def internal_is_reachable(policy, host: str) -> bool:
     return any(r.action != "block"
                and (host_matches(host, r.host) or host_matches(r.host, host))
                for r in policy.rules)
+
+
+def _registration_domain_parent(pattern: str) -> str | None:
+    """The registration-domain parent this pattern wildcards under, or None.
+
+    Only a leading `*.` counts. `*.github.io` lets the WORKLOAD pick the label, so
+    the allowlist authorises a name it never saw and the inspector's own
+    upstream lookup carries it to a nameserver somebody else controls — which
+    is both the exfiltration channel the responder's synthesis removes and the route by
+    which an allowlisted name points inside the LAN. `pages.github.io` names one
+    site and is fine.
+    """
+    if not pattern.startswith("*."):
+        return None
+    parent = pattern[2:]
+    return parent if parent in REGISTRATION_DOMAIN_PARENTS else None
+
+
+def registrable_wildcard_warnings(net: dict, scalar: str) -> list[str]:
+    """A warning per allowing `rule` or `internal` pattern that wildcards
+    under a registration domain, on either substrate. Never an error: the
+    list cannot be exhaustive, and an RPM's stale copy must not refuse a
+    valid config."""
+    warnings = []
+    for key in ("internal", "rule"):
+        entries = net.get(key, [])
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if isinstance(item, dict) and item.get("action") == "block":
+                continue
+            pattern = item.get("host") if isinstance(item, dict) else item
+            if not isinstance(pattern, str):
+                continue
+            parent = _registration_domain_parent(pattern.strip())
+            if parent:
+                warnings.append(
+                    f"{scalar}.{key} pattern {pattern!r} wildcards under "
+                    f"{parent}, where anyone can register a label — the "
+                    f"workload picks the name, the pattern authorises it, and "
+                    f"the lookup reaches a nameserver somebody else controls. "
+                    f"Name the hosts you need instead, if you can.")
+    return warnings

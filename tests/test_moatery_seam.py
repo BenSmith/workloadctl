@@ -561,6 +561,27 @@ class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
         copied = {k[1] for k in INSPECT_STATUS_PUBLISHED if k[0] == "mint"}
         self.assertEqual(copied - set(snapshot), set())
 
+    def test_the_published_counter_keys_are_the_inspectors_own(self):
+        """The rest of the copy, against the counters' snapshot and the two
+        digest keys moatery names: the status file is that snapshot with
+        `mint` and the digests added, so a key renamed there fails here."""
+        from moatery.inspect_counters import Counters
+        from moatery.inspect_document import INSPECT_DIGEST_KEY
+        from moatery.request_filter import REQUEST_FILTERS_DIGEST_KEY
+        snapshot = Counters().snapshot(open_now=0, refused=0)
+        snapshot[INSPECT_DIGEST_KEY] = snapshot[REQUEST_FILTERS_DIGEST_KEY] = ""
+        missing = []
+        for path in INSPECT_STATUS_PUBLISHED:
+            if path[0] == "mint":
+                continue
+            node = snapshot
+            for key in path:
+                if not isinstance(node, dict) or key not in node:
+                    missing.append(path)
+                    break
+                node = node[key]
+        self.assertEqual(missing, [])
+
     def test_every_path_read_is_a_published_key(self):
         import diagnose_inspect
         from inspect_figures import figures

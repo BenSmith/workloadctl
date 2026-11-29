@@ -67,6 +67,14 @@ class TestDropsCheck(unittest.TestCase):
         self.assertIn('[[network.allow]] address = "203.0.113.5", port = 5432',
                       fix)
 
+    def test_an_address_allow_refuses_is_not_offered_as_an_allow_line(self):
+        """An inspector listener address: the filter would refuse the entry
+        the remedy suggested."""
+        line = TCP.replace("DST=203.0.113.5", "DST=198.18.0.9")
+        _, _, _, fix, _ = check(container(), log_lines=[line])
+        self.assertNotIn("[[network.allow]]", fix)
+        self.assertIn("no allow entry can admit it", fix)
+
     def test_a_vms_allow_line_is_under_vm_network(self):
         _, _, _, fix, _ = check(vm(), log_lines=[TCP])
         self.assertIn("[[vm.network.allow]]", fix)

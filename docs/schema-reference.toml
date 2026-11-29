@@ -515,7 +515,9 @@
 # takes `default`. The inline form, above the section's first [[...]] table,
 # is the same key:
 # rule = [{ method = "*", host = "example.com", path = "*", action = "allow" }]
-# moatery's loader reads the rules; validate reports its refusals.
+# moatery's loader reads the rules; validate reports its refusals, and warns
+# about an allow or splice under a domain where anyone can register a name
+# ("*.github.io").
 # See: 06-networking.md "Allowing hosts by name", "Methods and paths",
 #      "How rules rank"; https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md
 
@@ -1025,8 +1027,7 @@
 [[vm.network.rule]]
 
 # As [[network.rule]]: method, host, path, action, status, credential,
-# reason. validate also warns about an allow or splice under a domain where
-# anyone can register a name ("*.github.io").
+# reason.
 # method = "*"
 # host = "sum.golang.org"
 # path = "*"

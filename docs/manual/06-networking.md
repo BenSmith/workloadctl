@@ -260,8 +260,8 @@ regard to case.
 Be careful with a pattern under a domain where anyone can register a name,
 such as `*.github.io` or `*.pages.dev`. The workload picks the label, the
 pattern authorises it, and the name is looked up through a nameserver
-someone else runs. `validate` warns about such a pattern on a VM. Name the
-sites you need instead.
+someone else runs. `validate` warns about such a pattern. Name the sites
+you need instead.
 
 A connection carrying no readable name is dropped: an HTTP request with no
 `Host` header, a TLS connection with no server name, or bytes on 443 that
