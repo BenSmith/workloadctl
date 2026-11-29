@@ -182,6 +182,22 @@ three loopback rows, 198.18.0.0/16 and 2001:2::/48. `reserved_range` stops
 `allow` entry naming an inspector address, which would otherwise be accepted
 ahead of the cross-workload guard.
 
+Three more are fixed rather than derived, by podman or by the filter
+table:
+
+| Value | What it is | Set in |
+|---|---|---|
+| `169.254.1.1` | the nameserver podman gives a rootless pasta container, pasta's `--dns-forward`; `container_network_mode_arg` adds `--dns-host`, so what pasta catches there reaches the workload's responder | podman's `libnetwork/pasta` `dnsForwardIpv4` |
+| `169.254.1.2` | pasta's `--map-guest-addr`: a dial to it leaves as the workload's uid for the host's own address. `container_own_names` gives it to `host.containers.internal` and `host.docker.internal` when the container declares host ports; otherwise those names are unlisted | `lib/container_network_config.py` `HOST_GUEST_ADDR`; podman's `mapGuestAddrIpv4` |
+| `wl_internal4`, `wl_internal6` | the loopback, private, shared, link-local and documentation ranges, the broadcast address and the IPv6 prefixes carrying an IPv4 address into them, which the drop refuses, past the `wl_internal_ok4`/`6` elements an `internal` entry's start-time addresses fill | `nftables/workload-filter.nft`; `lib/nft_constants.py` `INTERNAL_PREFIXES4`, `INTERNAL_PREFIXES6` |
+
+moatery's inspector refuses the same ranges itself, as
+`egress_upstream.INTERNAL_NETWORKS`, checked in `Upstream.connect`: a
+name not in the policy's `internal_expected` is never dialled there, and
+one in it only at the addresses it resolved to when the inspector
+loaded the policy, as the kernel's elements hold the addresses resolved
+at arm.
+
 The broker and the responder are on loopback because a guest cannot reach
 the host's 127/8: passt runs with `--map-host-loopback none`, and a guest's
 own 127/8 is its own. The only ways in are passt's DNS forward to the
