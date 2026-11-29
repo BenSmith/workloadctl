@@ -15,6 +15,7 @@ with the map, asserted below by its absence.
 """
 
 import importlib
+import ipaddress
 from tests import MOATERY_LIBEXEC, load_script, rule
 
 # `lib/` reaches sys.path via tests/__init__, so this import follows it.
@@ -654,6 +655,21 @@ def listener_mod():
 # with create_connection, and the fake dial patches that name globally.
 _REAL_CREATE_CONNECTION = socket.create_connection
 
+# The inspector resolves an origin and dials the address it got, and a test
+# name resolves nowhere: every name answers ORIGIN_ADDR, outside the private
+# space the inspector refuses. Literals resolve for real, for the rig's pair.
+ORIGIN_ADDR = "203.0.113.7"
+_REAL_GETADDRINFO = socket.getaddrinfo
+
+
+def _resolve(host, port, *args, **kwargs):
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                 (ORIGIN_ADDR, port))]
+    return _REAL_GETADDRINFO(host, port, *args, **kwargs)
+
 _OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"
 _UNAUTHORIZED = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"
 
@@ -760,6 +776,8 @@ class _BrokerRig(unittest.TestCase):
         with unittest.mock.patch.object(
                 socket, "create_connection", side_effect=dial), \
                 unittest.mock.patch.object(
+                    socket, "getaddrinfo", side_effect=_resolve), \
+                unittest.mock.patch.object(
                     egress_relay, "CONNECTION_TIMEOUT", 0.20), \
                 unittest.mock.patch.object(
                     egress_relay, "RELAY_IDLE_TIMEOUT", 0.75):
@@ -826,7 +844,7 @@ class TestTheBrokeredRequestGoesToTheBroker(_BrokerRig):
         _, dialled, _, _ = self._serve(
             self._policy([BROKERED, PLAIN]), _GET_PLAIN, responses=[_OK])
         addr, _ = dialled[0]
-        self.assertEqual(addr, ("plain.example", 80))
+        self.assertEqual(addr, (ORIGIN_ADDR, 80))
 
     def test_policy_is_applied_before_the_credential_is_looked_up(self):
         """A credential cannot widen what a guest may ask for. The entry

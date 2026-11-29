@@ -132,9 +132,11 @@ BROKER_HANDED = BROKER_REQUIRED | {
 # Keys the document carries that the reader has no field for.
 DOCUMENT_ONLY = frozenset()
 # Reader fields no policy document carries: the digest is the status
-# file's, the request filters come from their own document, and the
-# credentials are derived from the rules.
-READER_ONLY = frozenset({"digest", "request_filters", "credentials"})
+# file's, the request filters come from their own document, the
+# credentials are derived from the rules, and the internal addresses are
+# what `internal_expected` resolved to at load.
+READER_ONLY = frozenset({"digest", "request_filters", "credentials",
+                         "internal_addresses"})
 
 SHIPPED = ("lib", "bin", "libexec", "generators")
 
