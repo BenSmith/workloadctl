@@ -43,6 +43,10 @@ add set inet workload_filter wl_filtered { typeof meta skuid ; }
 add set inet workload_filter wl_dropped { typeof meta skuid ; counter ; }
 add set inet workload_filter wl_quic    { typeof meta skuid ; counter ; }
 
+# The drop log's per-workload share: a uid logging past it is still dropped and
+# counted, and leaves the host-wide limit to the others.
+add set inet workload_filter wl_lograte { typeof meta skuid ; flags dynamic,timeout ; timeout 1m ; }
+
 # Allowlists. In the inet family `ip daddr` matches v4 only and `ip6 daddr` v6
 # only, so an allowlist spanning both families needs one set per family.
 # Neither accept rule can fire on the other family's traffic and no explicit
@@ -430,13 +434,13 @@ add rule inet workload_filter output meta skuid @wl_filtered udp dport 443 count
 #
 # The first line logs the packet to the kernel log, with its uid, for
 # `diagnose` to name the destination. A dropped SYN never enters conntrack, so
-# each retransmission is new again: one connect logs once per attempt. The
-# limit is host-wide; a burst past it is still dropped and counted, only not
-# logged.
+# each retransmission is new again: one connect logs once per attempt. Each
+# uid has its own limit, under a host-wide one that bounds the kernel log; a
+# burst past either is still dropped and counted, only not logged.
 # The second is the drop, counted on the workload's own wl_dropped element.
 # The third is the backstop: a filtered uid with no wl_dropped element is a
 # wiring fault, and `diagnose` reads the comment to find it.
-add rule inet workload_filter output meta skuid @wl_filtered ct state new limit rate 20/second burst 40 packets log prefix "wl-drop " level info flags skuid
+add rule inet workload_filter output meta skuid @wl_filtered ct state new update @wl_lograte { meta skuid limit rate 5/second burst 10 packets } limit rate 20/second burst 40 packets log prefix "wl-drop " level info flags skuid
 add rule inet workload_filter output meta skuid @wl_dropped drop
 add rule inet workload_filter output meta skuid @wl_filtered counter drop comment "backstop"
 

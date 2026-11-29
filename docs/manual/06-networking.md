@@ -391,6 +391,8 @@ host_ports = [9835, 4317]
 The responder then answers `host.containers.internal` and
 `host.docker.internal` with pasta's address for the host, and the filter
 admits the workload to the host's own address on those ports and no others.
+Other workloads' pasta-published ports answer on that address too, so a port
+listed here reaches whichever workload publishes it, not only a host service.
 The address is read when the filter is armed, at every start; a host whose
 address changes needs the workload restarted. `validate` refuses
 `host_ports` on a container that is not filtered, or not on pasta in

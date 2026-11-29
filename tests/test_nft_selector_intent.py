@@ -185,13 +185,15 @@ EXPECTED = {
         "The HTTP/3 drop for a filtered uid with no @wl_quic element: a "
         "wiring fault, counted where `diagnose` can find it by comment."),
 
-    'ct state new limit rate 20/second burst 40 packets log prefix '
+    'ct state new update @wl_lograte { meta skuid limit rate 5/second '
+    'burst 10 packets } limit rate 20/second burst 40 packets log prefix '
     '"wl-drop " level info flags skuid': (
         {"skuid-set"},
         "Logs, and decides nothing: the first packet of a connection the "
         "default deny is about to drop, with its uid, so `diagnose` can name "
         "the destination. Bare membership: the guest's and the inspector's "
-        "drops alike."),
+        "drops alike. The per-uid limit comes first, so one workload's "
+        "flood cannot spend the host-wide limit the others log under."),
 
     "drop": (
         {"skuid-set"},

@@ -332,7 +332,7 @@ the translated destination and walks these groups in order:
 9. UDP 443 from a filtered uid is dropped, counted on the uid's own
    `wl_quic` element, so HTTP/3's silent fallback can be told apart.
 10. Everything else from a filtered uid is dropped. Each attempt is logged
-    first (prefix `wl-drop `, with its uid, rate limited host-wide): a
+    first (prefix `wl-drop `, with its uid, rate limited per uid and host-wide): a
     dropped SYN never enters conntrack, so every retransmission is
     `ct state new` again, and the drop counts on the uid's own `wl_dropped`
     element. Each drop has a shared backstop behind it, found by its
