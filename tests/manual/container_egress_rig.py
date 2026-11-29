@@ -1605,6 +1605,17 @@ def check_denial():
            f"{len(other)} records on {OPEN}")
 
 
+def internal_destinations_line(name):
+    """`diagnose`'s internal_destinations check for one workload, or {}."""
+    p = cli("diagnose", name, "--json", timeout=120)
+    try:
+        checks = json.loads(p.stdout)["checks"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return next((c for c in checks if c.get("check") == "internal_destinations"),
+                {})
+
+
 def check_internal():
     """in BOTH directions.
 
@@ -1650,6 +1661,11 @@ def check_internal():
            and "internal" in (rec.get("reason") or ""),
            json.dumps({k: rec.get(k) for k in ("decision", "reason")})
            if rec else "no record")
+    line = internal_destinations_line(FILTERED)
+    record("diagnose: the guard is loaded and no internal name is pinned",
+           line.get("passed") is True and not line.get("warning")
+           and "internal name" not in line.get("message", ""),
+           line.get("message", "no internal_destinations line")[:140])
 
     # With the exception.
     write_config(FILTERED, toml_for(Arm(FILTERED, 3, internal=True)))
@@ -1670,6 +1686,16 @@ def check_internal():
            bool(rec) and rec.get("decision") == "allowed",
            json.dumps({k: rec.get(k) for k in ("decision", "upstream")})
            if rec else "no record")
+    # The inspector's pin (its status file's lists.internal_addresses) read
+    # against the kernel's wl_internal_ok elements for this uid, which nft
+    # prints by user name. "same addresses" is said only when both were read
+    # and agree, so a status not yet written cannot pass it.
+    line = internal_destinations_line(FILTERED)
+    record("diagnose: the inspector's pin and the filter's exception agree",
+           line.get("passed") is True and not line.get("warning")
+           and "1 internal name(s) at the same addresses"
+           in line.get("message", ""),
+           line.get("message", "no internal_destinations line")[:160])
 
 
 def check_reporting():
