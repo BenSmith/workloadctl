@@ -51,16 +51,17 @@ from dataclasses import dataclass
 from container_network_config import (
     container_allow_entries,
     container_host_port_entries,
-    host_address,
+    container_own_names,
     container_uses_inspect,
 )
 from egress_policy import (
-    container_own_names, container_uses_resolve, ensure_policy_parent,
+    container_uses_resolve, ensure_policy_parent,
     resolve_static,
     resolve_static_path, vm_uses_resolve,
 )
 from moatery.egress_status import clear_status
 from helper_main import log, run
+from host_address import host_address
 from nft import purge_uid_elements
 from nft_constants import NFT_BIN, NFT_SKELETON
 from nft_elements import (
@@ -82,13 +83,16 @@ class Substrate:
     exempt: Callable[[dict], bool]
     # Why the workload is not filtered, or None when it is.
     unfiltered: Callable[[dict, dict], str | None]
-    allow_entries: Callable[[dict], list]
+    # The host's own address, read once per arming: the allow entries and
+    # the own names are both built from it, and two reads could disagree.
+    host: Callable[[], str | None]
+    allow_entries: Callable[[dict, str | None], list]
     resolved: Callable[[list], list]
     commands: Callable[[int, list, str, list], list]
     # Whether the workload has a synthesising responder, from its config.
     uses_resolve: Callable[[dict], bool]
-    # The workload's own names for the static map, by name and config.
-    own_names: Callable[[str, dict], dict]
+    # The workload's own names for the static map, by name, config and host.
+    own_names: Callable[[str, dict, str | None], dict]
 
 
 def workload_uid(name: str) -> int:
@@ -155,11 +159,12 @@ VM = Substrate(
     network=lambda config: config.get("vm", {}).get("network", {}) or {},
     exempt=lambda net: bool(net.get("bridge")),
     unfiltered=_vm_unfiltered,
-    allow_entries=lambda net: net.get("allow", []),
+    host=lambda: None,
+    allow_entries=lambda net, host: net.get("allow", []),
     resolved=vm_allow_resolved,
     commands=vm_filter_commands,
     uses_resolve=vm_uses_resolve,
-    own_names=lambda name, config: {},
+    own_names=lambda name, config, host: {},
 )
 
 CONTAINER = Substrate(
@@ -167,14 +172,13 @@ CONTAINER = Substrate(
     exempt=lambda net: False,
     unfiltered=lambda config, net: (
         None if container_uses_inspect(config) else "no [network] trigger"),
-    allow_entries=lambda net: (container_allow_entries(net)
-                               + container_host_port_entries(
-                                   net, host_address())),
+    host=lambda: host_address(),
+    allow_entries=lambda net, host: (container_allow_entries(net)
+                                     + container_host_port_entries(net, host)),
     resolved=container_allow_resolved,
     commands=container_filter_commands,
     uses_resolve=container_uses_resolve,
-    own_names=lambda name, config: container_own_names(
-        name, config, host_address()),
+    own_names=container_own_names,
 )
 
 
@@ -197,7 +201,8 @@ def up(sub: Substrate, name: str) -> int:
         log(f"  {why}: {name} is not filtered")
         return 0
 
-    allow = sub.allow_entries(net)
+    host = sub.host()
+    allow = sub.allow_entries(net, host)
     # One resolution, every consumer. See write_resolve_static for what a
     # second one costs, and vm_allow_resolved for why it is a function of its
     # own.
@@ -208,7 +213,7 @@ def up(sub: Substrate, name: str) -> int:
         f"{'y' if len(allow) == 1 else 'ies'}")
 
     if sub.uses_resolve(config):
-        arm_resolve(name, resolved, sub.own_names(name, config))
+        arm_resolve(name, resolved, sub.own_names(name, config, host))
     return 0
 
 

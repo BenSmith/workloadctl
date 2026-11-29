@@ -11,9 +11,8 @@ from tests import rule
 
 from container_network_config import (
     HOST_GUEST_ADDR, HOST_NAMES, container_host_port_entries,
-    container_host_ports)
+    container_host_ports, container_own_names)
 from container_validate import validate_container_network
-from egress_policy import container_own_names
 
 FILTERED = {"rule": [rule("example.com")]}
 

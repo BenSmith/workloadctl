@@ -18,6 +18,7 @@ from config_parser import (
     validate_host_pattern,
 )
 from credential_entries import parse_credential_entries
+from moatery.inspect_document import normalize_hostname
 
 # --- Container [network] entries ---
 #
@@ -90,17 +91,6 @@ HOST_GUEST_ADDR = "169.254.1.2"
 HOST_NAMES = ("host.containers.internal", "host.docker.internal")
 
 
-def host_address() -> str | None:
-    """The source address of the host's IPv4 default route, which pasta
-    copies into the container. A UDP connect() picks it and sends nothing."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            return s.getsockname()[0]
-    except OSError:
-        return None
-
-
 def container_host_ports(net: dict) -> list[int]:
     """`[network].host_ports`, the host ports a filtered container may dial
     through HOST_GUEST_ADDR. Shape-tolerant; validation refuses the rest."""
@@ -109,6 +99,30 @@ def container_host_ports(net: dict) -> list[int]:
         return []
     return [p for p in raw if isinstance(p, int) and not isinstance(p, bool)
             and 0 < p < 65536]
+
+
+def container_own_names(name: str, config: dict,
+                        host: str | None) -> dict[str, list[str]]:
+    """The names podman's hosts file would answer, for the static map.
+
+    A container with a responder runs under `--no-hosts`, so its hostname
+    and podman's container names reach the responder, which gives them the
+    answers podman would: the hostname gets `host`, the address pasta
+    copies from the host (loopback when there is none), and in a pod each member's name
+    loopback, the netns being the pod's.
+    """
+    own = [host] if host else ["127.0.0.1"]
+    if infer_workload_mode(config) == "pod":
+        names = {f"workload-{name}": own}
+        for c in config.get("containers", []):
+            names[f"workload-{name}-{c['name']}"] = ["127.0.0.1"]
+    else:
+        names = {name: own, f"workload-{name}": own}
+    # Declared, the host is reachable by podman's names; undeclared, they
+    # are unlisted and get the inspector's address.
+    if container_host_ports(config.get("network", {})):
+        names.update({n: [HOST_GUEST_ADDR] for n in HOST_NAMES})
+    return {normalize_hostname(k): list(v) for k, v in names.items()}
 
 
 def container_host_port_entries(net: dict,

@@ -1361,6 +1361,17 @@ class TestContainerFilterSubstrate(_FilterFixture, unittest.TestCase):
         self.assertEqual(self._resolve_static()["host.containers.internal"],
                          ["169.254.1.2"])
 
+    def test_the_host_is_read_once_for_the_elements_and_the_map(self):
+        """A second read could see another address, and the filter would
+        admit one the responder does not answer."""
+        reads = iter(["192.0.2.7", "192.0.2.8"])
+        self._patch("host_address", lambda: next(reads))
+        self._net(rule=[rule("example.com")], host_ports=[9835])
+        self.mod.up(self.sub, "web")
+        armed = " ".join(c[-1] for c in self._adds() if c[5] == NFT_SET_ALLOW4)
+        self.assertIn("192.0.2.7 . 9835", armed)
+        self.assertEqual(self._resolve_static()["web"], ["192.0.2.7"])
+
     def test_without_host_ports_the_host_is_not_armed(self):
         self._patch("host_address", lambda: "192.0.2.7")
         self._net(rule=[rule("example.com")])

@@ -5,12 +5,14 @@ workloadctl checks what is its own: the table's keys, `reason`, the
 methods its inspector can see, and that each rule's credential is
 declared and each declared one named. The rest is moatery's loader's: the
 document is rendered and handed to policy_from_document, and its refusal
-is the error.
+is the error. A few refusals the loader would make too are made here
+first, where the message can name workloadctl's remedy: a splice of every
+host, whose remedy is `tls = "splice"`.
 
 Installed to /usr/libexec/workloadctl/rules_validate.py.
 """
 
-from config_parser import RuleEntry
+from config_parser import RuleEntry, rule_credential
 from egress_policy import (
     POLICY_METHODS,
     POLICY_METHODS_REFUSED,
@@ -77,9 +79,8 @@ def validate_rules(net: dict, *, scalar: str, tls: str, credentials=(),
                 shape_errors.append(
                     f"{table} {where}: {method!r} is not a registered HTTP "
                     f"method, so the rule matches no request")
-        credential = item.get("credential")
-        if isinstance(credential, str) and credential.strip():
-            credential = credential.strip()
+        credential = rule_credential(item.get("credential"))
+        if credential is not None:
             named.add(credential)
             if credential not in declared:
                 errors.append(
@@ -96,7 +97,7 @@ def validate_rules(net: dict, *, scalar: str, tls: str, credentials=(),
         return None, shape_errors + errors
 
     doc = {"tls": tls, "default": render_default(net),
-           "rules": render_rules(None, net)}
+           "rules": render_rules(net)}
     try:
         policy = policy_from_document(doc)
     except ValueError as exc:

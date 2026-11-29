@@ -240,7 +240,8 @@ class TestRenderedCredential(unittest.TestCase):
         # drift, doctor and rules render without validating first, and
         # report a RuntimeError; anything else is a traceback.
         with self.assertRaises(RuntimeError):
-            render_rules("wl", {"rule": [rule(credential="my key")]})
+            render_rules({"rule": [rule(credential="my key")]},
+                         broker_ids_for="wl")
 
 
 if __name__ == "__main__":

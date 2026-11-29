@@ -34,9 +34,9 @@ import json
 import os
 from pathlib import Path
 
-from config_parser import SOCKET_DIR, infer_workload_mode, parse_rules
+from config_parser import (SOCKET_DIR, infer_workload_mode, parse_rules,
+                           rule_credential)
 from container_network_config import (
-    HOST_GUEST_ADDR, HOST_NAMES, container_host_ports,
     container_effective_tls_mode,
     container_internal_entries,
     container_uses_inspect,
@@ -216,29 +216,6 @@ def resolve_static_path(name: str) -> str:
     return f"{policy_dir(name)}/{RESOLVE_STATIC_FILE}"
 
 
-def container_own_names(name: str, config: dict,
-                        host: str | None) -> dict[str, list[str]]:
-    """The names podman's hosts file would answer, for the static map.
-
-    A container with a responder runs under `--no-hosts`, so its hostname
-    and podman's container names reach the responder, which gives them the
-    answers podman would: the hostname gets `host`, the address pasta
-    copies from the host (loopback when there is none), and in a pod each member's name
-    loopback, the netns being the pod's.
-    """
-    own = [host] if host else ["127.0.0.1"]
-    if infer_workload_mode(config) == "pod":
-        names = {f"workload-{name}": own}
-        for c in config.get("containers", []):
-            names[f"workload-{name}-{c['name']}"] = ["127.0.0.1"]
-    else:
-        names = {name: own, f"workload-{name}": own}
-    # Declared, the host is reachable by podman's names; undeclared, they
-    # are unlisted and get the inspector's address.
-    if container_host_ports(config.get("network", {})):
-        names.update({n: [HOST_GUEST_ADDR] for n in HOST_NAMES})
-    return {normalize_hostname(k): list(v) for k, v in names.items()}
-
 
 def resolve_static(resolved, own=None) -> dict[str, list[str]]:
     """The responder's static map for one workload: name to addresses.
@@ -363,7 +340,7 @@ def inspect_logs_directory(name: str) -> str:
 DEFAULT_RULE = {"action": "block"}
 
 
-def render_rules(name: str | None, net: dict) -> list[dict]:
+def render_rules(net: dict, *, broker_ids_for: str | None = None) -> list[dict]:
     """The `rules` of one workload's document, in file order.
 
     Each rule's keys as written, but `reason`, which is for a person
@@ -380,19 +357,20 @@ def render_rules(name: str | None, net: dict) -> list[dict]:
 
     A credential is rendered as the broker's id for it (broker_credential),
     the string after `=` in that host's `--host`: the inspector names it in
-    `Moat-Credential`, and the broker refuses any id but its own. With no
-    `name` it is left as written, for validation, so a refusal names the
-    credential the operator wrote.
+    `Moat-Credential`, and the broker refuses any id but its own; the ids
+    are `broker_ids_for` that workload. Without it the credential is left as
+    written, for validation, so a refusal names the credential the operator
+    wrote.
     """
     rules = []
     for rule in parse_rules(net):
         doc = {k: v for k, v in rule._asdict().items()
                if k != "reason" and v is not None}
-        if (name is not None and isinstance(rule.credential, str)
-                and rule.credential.strip()):
+        credential = rule_credential(rule.credential)
+        if broker_ids_for is not None and credential is not None:
             try:
                 doc["credential"] = broker_credential(
-                    name, rule.credential.strip())[1]
+                    broker_ids_for, credential)[1]
             except ValueError as e:
                 raise RuntimeError(
                     f"credential {rule.credential!r}: {e}") from e
@@ -431,7 +409,7 @@ def vm_inspect_policy(name: str, net: dict) -> dict:
     return {
         "tls": net.get("tls", TLS_DEFAULT),
         "default": render_default(net),
-        "rules": render_rules(name, net),
+        "rules": render_rules(net, broker_ids_for=name),
         "internal_expected": internal_hosts(net),
     }
 
@@ -461,7 +439,7 @@ def container_inspect_policy(name: str, net: dict) -> dict:
     return {
         "tls": container_effective_tls_mode(net),
         "default": render_default(net),
-        "rules": render_rules(name, net),
+        "rules": render_rules(net, broker_ids_for=name),
         "internal_expected": [e.host for e in container_internal_entries(net)],
     }
 

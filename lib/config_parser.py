@@ -116,6 +116,13 @@ def parse_rules(net: dict) -> list[RuleEntry]:
             for item in raw if isinstance(item, dict)]
 
 
+def rule_credential(value: object) -> str | None:
+    """A rule's `credential` as written, stripped, or None where it names
+    none: the one reading of the key for the broker, the document and
+    validation alike."""
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 def rule_is_whole_host_block(rule: RuleEntry) -> bool:
     """A block of every method and path with no status written: one that
     refuses a connection before any request is read."""

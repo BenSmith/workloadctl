@@ -8,8 +8,8 @@ it is a wiring fault in some workload's arming.
 """
 import subprocess
 
-from container_network_config import (
-    HOST_NAMES, container_uses_inspect, host_address)
+from container_network_config import HOST_NAMES, container_uses_inspect
+from host_address import host_address
 from diagnose_probe import PROBE
 from drop_log import PREFIX, describe, destinations
 from inspect_figures import read_resolve_status

@@ -753,7 +753,8 @@ def _network_args(spec):
         args.append(
             f"--network={dq(container_network_mode_arg(workload, spec.uid))}")
         # podman's hosts file would answer names the responder must see;
-        # container_own_names gives the container's own to the static map.
+        # container_own_names (container_network_config) gives the
+        # container's own to the static map.
         if container_uses_resolve(workload):
             args.append("--no-hosts")
         if network_mode not in ("host", "none"):

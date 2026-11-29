@@ -33,7 +33,7 @@ from container_network_config import (
     container_credential_entries,
     container_uses_inspect,
 )
-from config_parser import parse_rules
+from config_parser import parse_rules, rule_credential
 from credential_entries import broker_credential, parse_credential_entries
 from moatery.inspect_document import normalize_hostname
 from workload_addr import (IP_BIN, EGRESS_IFACE, BROKER_INSTANCE_PORT,
@@ -176,10 +176,9 @@ def container_broker_hosts(config: dict) -> list[tuple[str, str]]:
 
 
 def _keyed_hosts(net: dict) -> list[tuple[str, str]]:
-    return [(normalize_hostname(r.host), r.credential.strip())
+    return [(normalize_hostname(r.host), rule_credential(r.credential))
             for r in parse_rules(net)
-            if isinstance(r.host, str)
-            and isinstance(r.credential, str) and r.credential.strip()]
+            if isinstance(r.host, str) and rule_credential(r.credential)]
 
 
 def container_uses_credentials(config: dict) -> bool:
