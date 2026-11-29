@@ -1,10 +1,14 @@
-"""What the filter refused a workload, and the line that would admit it.
+"""What the filter refused a workload, and what would admit it.
 
 The default deny and the QUIC drop count on the workload's own elements in
 wl_dropped and wl_quic, and the default deny logs each attempt of a refused
 connection with its uid (nftables/workload-filter.nft). This reads both. A shared
 backstop rule after each catches a filtered uid with no element: anything on
 it is a wiring fault in some workload's arming.
+
+A refused destination is whatever the workload dialled, so what would admit
+it is named beside it and not offered as the fix: a compromised workload
+would otherwise choose the line the operator is told to paste.
 """
 import ipaddress
 import subprocess
@@ -59,12 +63,12 @@ def _journal(since: float | None) -> list[str]:
         return []
 
 
-def remedy(config, dest, host) -> str:
-    """The line that would admit `dest`, in this workload's own terms."""
+def admits(config, dest, host) -> str:
+    """What would admit `dest`, in this workload's own terms."""
     if not config.is_vm and host is not None and dest.address == host \
             and dest.port is not None:
-        return (f"the host itself: [network] host_ports = [{dest.port}], "
-                f"and dial host.containers.internal")
+        return (f"the host itself, admitted only by [network] host_ports = "
+                f"[{dest.port}] and a dial to host.containers.internal")
     try:
         reserved = allow_reserved_reason(ipaddress.ip_address(dest.address))
     except ValueError:
@@ -73,8 +77,8 @@ def remedy(config, dest, host) -> str:
         return f"no allow entry can admit it: {reserved}"
     table = "[[vm.network.allow]]" if config.is_vm else "[[network.allow]]"
     port = dest.port if dest.port is not None else "PORT"
-    return (f'{table} address = "{dest.address}", port = {port}, '
-            f'reason = "..."')
+    return (f'admitted only by {table} address = "{dest.address}", '
+            f'port = {port}, reason = "..."')
 
 
 def egress_drops_check(config, *, dropped=PROBE, quic=PROBE, backstop=PROBE,
@@ -119,15 +123,16 @@ def egress_drops_check(config, *, dropped=PROBE, quic=PROBE, backstop=PROBE,
            f"{uid} since it was armed: {dropped[0]} by the default deny, "
            f"{quic[0]} QUIC")
     if refused:
-        msg += "; refused: " + ", ".join(describe(d) for d in refused[:TOP])
-    fixes = [remedy(config, d, host) for d in refused[:TOP]]
-    if not config.is_vm and any(n in unlisted for n in HOST_NAMES):
-        fixes.append("host.containers.internal was looked up: a filtered "
-                     "container reaches the host only by [network] "
-                     "host_ports = [...]")
+        msg += "; refused: " + "; ".join(
+            f"{describe(d)}, {admits(config, d, host)}"
+            for d in refused[:TOP])
+    looked_up = not config.is_vm and any(n in unlisted for n in HOST_NAMES)
+    if looked_up:
+        msg += ("; host.containers.internal was looked up, which a filtered "
+                "container reaches only with [network] host_ports")
     if backstop:
         msg += (f"; the shared backstop holds {backstop} packet(s) from a "
                 f"filtered uid with no counted element, a wiring fault in "
                 f"some workload's arming")
-    warning = bool(refused or backstop or fixes)
-    return ("egress_drops", True, msg, "; ".join(fixes) or None, warning)
+    return ("egress_drops", True, msg, None,
+            bool(refused or backstop or looked_up))

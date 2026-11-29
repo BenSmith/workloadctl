@@ -23,11 +23,9 @@ from vm_defs import (
 )
 from rules_validate import registrable_wildcard_warnings
 from vm_egress_validate import validate_egress
+from vm_network_config import VM_NETWORK_KEYS
 from workload_addr import reserved_range
 
-VM_NETWORK_KEYS = (
-    "bridge", "ports", "resolver", "outbound_if", "egress", "allow", "tls",
-    "tls_reason", "internal", "rule", "default", "credential")
 # Refused by name below or in validate_egress, each with its remedy.
 VM_NETWORK_NAMED = ("broker", "subnet", "dns", "http2")
 

@@ -246,7 +246,19 @@ A request no rule matches is decided by `default`, which is
 `{ action = "block" }` unless you write otherwise. A `block` default may
 give a `status`. `default = { action = "allow" }` allows every request on
 80 and 443 that no rule blocks, which makes the rules a list of
-exceptions; every other port stays under the default deny.
+exceptions; every other port stays under the default deny. It is the widest
+opening a filtered workload can write, so it carries a reason, as splicing
+the whole workload does:
+
+```toml
+[vm.network]
+default        = { action = "allow" }
+default_reason = "a research guest that follows links it is given"
+```
+
+`validate` refuses an allow `default` without `default_reason`, a
+`default_reason` beside any other `default`, and a rule allowing every
+method, host and path, which says the same thing where it is harder to see.
 
 A host is a name, `*.` and a name, or `*` alone. `*.example.com` matches
 every name under `example.com` at any depth, but not `example.com` itself,
@@ -396,7 +408,9 @@ listed here reaches whichever workload publishes it, not only a host service.
 The address is read when the filter is armed, at every start; a host whose
 address changes needs the workload restarted. `validate` refuses
 `host_ports` on a container that is not filtered, or not on pasta in
-`single` or `pod` mode: an unfiltered container reaches the host already.
+`single` or `pod` mode: an unfiltered container reaches the host already. It
+refuses 80 and 443 too, which reach the inspector before the filter admits
+anything.
 
 In bridge mode the content of DNS queries is not controlled, so DNS stays a
 channel in both directions wherever the container can reach a resolver. If
@@ -646,8 +660,11 @@ The entry must name a host some rule, or an allow `default`, could allow,
 or it is an error. It applies under splice too, since a spliced connection
 still has the inspector's own connection to the origin.
 
-An `internal` name is resolved when the workload starts, and must resolve to
-an address in one of the ranges above. If it does not resolve, or resolves to
+An `internal` entry names one host, not a pattern: it is resolved when the
+workload starts, and must resolve to an address in one of the ranges above.
+The filter excepts the addresses it resolved to then, and the inspector
+dials the addresses it resolves to when it loads its policy; `diagnose`
+warns when the two differ. If it does not resolve, or resolves to
 a public address, the workload does not start, and the journal says which
 entry stopped it. `validate` resolves the same names and warns at edit time,
 though DNS when you validate is not DNS when the workload boots.
@@ -1045,10 +1062,11 @@ address and capture group derived from the uid.
 
 Its `egress_drops` line counts what the filter dropped for this workload
 since it last started, QUIC apart, and lists the destinations it was refused
-most, from the kernel log, each with the `allow` entry that would admit it.
-A destination that is the host itself, or a lookup of
-`host.containers.internal`, is pointed at `host_ports` instead. The log is
-rate-limited across the host, so a burst may be counted and not listed:
+most, from the kernel log, each with what would admit it: an `allow`
+entry, or `host_ports` for the host itself, or why no entry can. These are
+named, not offered as the fix, since a destination is whatever the workload
+dialled. The log is rate-limited per workload and across the host, so a
+burst may be counted and not listed:
 
 ```bash
 journalctl -k --grep 'wl-drop '

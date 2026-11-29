@@ -407,7 +407,7 @@
 # filter admits the host's own address on these ports alone.
 # Type: array of integers, 1-65535. Default: [].
 # Refused: on a container that is not filtered, or not on pasta in single or
-# pod mode; a port listed twice.
+# pod mode; a port listed twice; 80 and 443, which go to the inspector.
 # See: 06-networking.md "DNS under filtering"
 # host_ports = [9835]
 
@@ -432,9 +432,16 @@
 # What a request on 80 or 443 that no [[network.rule]] matches gets.
 # Type: inline table, action = "allow" | "block", and a block's status.
 # Default: { action = "block" }, answered 403.
-# Refused: a credential; "allow" under tls = "splice".
+# Refused: a credential; "allow" under tls = "splice"; "allow" without
+# default_reason.
 # See: 06-networking.md "Allowing hosts by name"
 # default = { action = "block" }
+
+# Why the workload reaches every host on 80 and 443 that no rule blocks. Free
+# text, read by nobody at runtime.
+# Type: string. Required with default = { action = "allow" }, refused
+# otherwise.
+# default_reason = "a research agent that follows links it is given"
 
 # What the inspector does with an allowed TLS connection.
 # "inspect": terminates it with the workload's own CA and decides every
@@ -498,7 +505,7 @@
 # An allowed name meant to resolve to a private address (RFC 1918, loopback,
 # link-local). The inspector otherwise refuses to connect there, with
 # "403 <host> resolves to an internal address".
-# `host` is a name or a "*." pattern that some rule, or an allow `default`,
+# `host` is a name, not a pattern, that some rule, or an allow `default`,
 # could allow; `reason` is required. Accepted under tls = "splice".
 # The name is resolved when the filter is armed, and if it does not resolve to
 # a private address there, the workload does not start. validate warns when it
@@ -517,7 +524,8 @@
 # rule = [{ method = "*", host = "example.com", path = "*", action = "allow" }]
 # moatery's loader reads the rules; validate reports its refusals, and warns
 # about an allow or splice under a domain where anyone can register a name
-# ("*.github.io").
+# ("*.github.io"). An allow of every method, host and path is refused: write
+# default = { action = "allow" } with a default_reason.
 # See: 06-networking.md "Allowing hosts by name", "Methods and paths",
 #      "How rules rank"; https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md
 
@@ -959,7 +967,8 @@
 # destinations.
 # "open": no filtering, and DNS goes to the host's resolver.
 # Type: string, "filtered" | "open". Default: "filtered".
-# Refused with egress = "open": rule, default, tls, tls_reason and internal.
+# Refused with egress = "open": rule, default, default_reason, tls,
+# tls_reason and internal.
 # egress = "filtered"
 
 # Attaches the VM to a host bridge you created and allowed in
@@ -996,6 +1005,10 @@
 
 # As [network].default.
 # default = { action = "block" }
+
+# As [network].default_reason: required with an allow `default`, refused
+# otherwise.
+# default_reason = "a research guest that follows links it is given"
 
 # As [network].tls, except that the default is always "inspect". The guest
 # trusts the workload's CA through its cloud-init seed.

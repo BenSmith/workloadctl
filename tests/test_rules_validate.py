@@ -6,14 +6,18 @@ is one the inspector would make at start. What workloadctl owns -- the
 table's keys, `reason`, the methods its inspector sees, the credential
 cross-references and `internal` -- it checks itself.
 """
+import json
 import unittest
 
 from container_validate import validate_container_network
-from egress_policy import render_rules
+from egress_policy import (container_inspect_policy_text, render_rules,
+                           vm_inspect_policy_text)
+from moatery.inspect_policy import policy_from_document
 from vm_validate import validate_vm_network, vm_network_warnings
 
 CRED = {"name": "claude", "placeholder": "sk-placeholder",
         "env": "ANTHROPIC_API_KEY"}
+REASON = "a research workload that follows links"
 
 
 def rule(**fields):
@@ -28,6 +32,83 @@ class _Substrate:
 
     def errors(self, **net):
         raise NotImplementedError
+
+    def rendered(self, net):
+        """The document the arming writes, as the listener parses it."""
+        raise NotImplementedError
+
+    # Configs on every side of each check, credentials and `internal`
+    # included: the cross-check below needs some that validate.
+    CASES = (
+        dict(rule=[rule()]),
+        dict(rule=[rule(host="*.nas.lan")],
+             internal=[{"host": "a.nas.lan", "reason": "the NAS"}]),
+        dict(rule=[rule(host="*.nas.lan")],
+             internal=[{"host": "*.nas.lan", "reason": "the NAS"}]),
+        dict(rule=[rule(host="nas.lan")],
+             internal=[{"host": "nas[12].lan", "reason": "the NAS"}]),
+        dict(credential=[CRED],
+             rule=[rule(host="api.example.com", method="POST",
+                        path="/v1/*", credential="claude"),
+                   rule(host="api.example.com")]),
+        dict(default={"action": "allow"}, default_reason=REASON,
+             rule=[rule(host="tracker.example", action="block")]),
+        dict(rule=[rule(host="cdn.example", action="splice", reason="no CA"),
+                   rule(host="pypi.org", action="block", status=202)]),
+    )
+
+    def test_what_validate_accepts_the_listener_loads(self):
+        """The document validate reads is the one the arming writes, so a
+        config it accepts is one the inspector loads at start. Checked
+        against the substrate's own renderer, keys and credential ids
+        and all, not against a document assembled for the check."""
+        clean = 0
+        for net in self.CASES:
+            with self.subTest(net=net):
+                if self.errors(**dict(net)):
+                    continue
+                clean += 1
+                policy_from_document(json.loads(self.rendered(dict(net))))
+        self.assertGreaterEqual(clean, 4)
+
+    def test_an_allowing_default_needs_a_reason(self):
+        self.assertRefused(dict(default={"action": "allow"}),
+                           f"{self.SCALAR}.default allows every request")
+        self.assertRefused(dict(default={"action": "allow"},
+                                default_reason=" "),
+                           "has no `default_reason`")
+
+    def test_a_default_reason_without_an_allowing_default(self):
+        for default in (None, {"action": "block"}):
+            with self.subTest(default=default):
+                net = dict(rule=[rule()], default_reason=REASON)
+                if default is not None:
+                    net["default"] = default
+                self.assertRefused(
+                    net, f"{self.SCALAR}.default_reason is set but")
+
+    def test_an_allow_of_every_request_is_written_as_the_default(self):
+        self.assertRefused(
+            dict(rule=[rule(host="*")]),
+            f"{self.TABLE} * * * allows every request to every host, which "
+            f"is what {self.SCALAR}.default")
+        # Narrower than every request: still a rule.
+        self.assertClean(rule=[rule(host="*", method="GET")])
+
+    def test_a_section_key_below_an_entry_is_named(self):
+        # TOML puts a key written below a [[...]] header in that entry, so
+        # the section key it was meant to be would not apply.
+        section = self.SCALAR[1:-1]
+        for table, net in (
+                ("rule", dict(rule=[rule(tls="inspect")])),
+                ("internal", dict(rule=[rule()], internal=[
+                    {"host": "pypi.org", "reason": "r", "tls": "inspect"}]))):
+            with self.subTest(table=table):
+                errors = self.errors(**net)
+                self.assertTrue(any(
+                    f"[[{section}.{table}]]" in e and "has 'tls'" in e
+                    and f"belong in {self.SCALAR}" in e for e in errors),
+                    errors)
 
     def assertRefused(self, net, text):
         errors = self.errors(**net)
@@ -78,6 +159,13 @@ class _Substrate:
             dict(rule=[rule()], default={"action": "splice"}),
             f"{self.SCALAR}.default is a splice")
 
+    def test_a_refusal_naming_the_default_mid_sentence_names_the_key(self):
+        self.assertRefused(
+            dict(tls="splice", tls_reason="no CA",
+                 rule=[rule(action="splice", reason="no CA")],
+                 default={"action": "block", "status": 403}),
+            f"{self.SCALAR}.default: under tls 'splice', 'default' is")
+
     # --- workloadctl's own ---
 
     def test_a_rule_as_written_is_clean(self):
@@ -113,12 +201,12 @@ class _Substrate:
         # `*.d` never matches `d`: the apex would be allowed.
         self.assertRefused(
             dict(rule=[rule(host="*.tracker.example", action="block")],
-                 default={"action": "allow"}),
+                 default={"action": "allow"}, default_reason=REASON),
             "but not tracker.example itself")
         self.assertClean(
             rule=[rule(host="*.tracker.example", action="block"),
                   rule(host="tracker.example", action="block")],
-            default={"action": "allow"})
+            default={"action": "allow"}, default_reason=REASON)
         self.assertClean(
             rule=[rule(host="*.tracker.example", action="block"),
                   rule(host="pypi.org")])
@@ -155,7 +243,6 @@ class _Substrate:
 
     def test_an_internal_entry_a_rule_allows(self):
         for internal, allowed in (("nas.lan", "nas.lan"),
-                                  ("*.nas.lan", "a.nas.lan"),
                                   ("a.nas.lan", "*.nas.lan")):
             with self.subTest(internal=internal, allowed=allowed):
                 self.assertClean(
@@ -163,7 +250,7 @@ class _Substrate:
                     internal=[{"host": internal, "reason": "the NAS"}])
 
     def test_an_internal_entry_under_an_allowing_default(self):
-        self.assertClean(default={"action": "allow"},
+        self.assertClean(default={"action": "allow"}, default_reason=REASON,
                          internal=[{"host": "nas.lan", "reason": "the NAS"}])
 
 
@@ -172,6 +259,9 @@ class TestVmRules(_Substrate, unittest.TestCase):
 
     def errors(self, **net):
         return validate_vm_network(net)
+
+    def rendered(self, net):
+        return vm_inspect_policy_text("wl", net)
 
     def test_egress_open_refuses_rule_and_default(self):
         errors = self.errors(egress="open", rule=[rule()],
@@ -202,6 +292,9 @@ class TestContainerRules(_Substrate, unittest.TestCase):
     def errors(self, **net):
         net.setdefault("ca_delivery", "env")
         return validate_container_network(net)
+
+    def rendered(self, net):
+        return container_inspect_policy_text("wl", net)
 
     def test_ca_delivery_is_required_once_a_request_is_read(self):
         errors = validate_container_network({"rule": [rule()]})

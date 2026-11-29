@@ -32,7 +32,8 @@ from nft_constants import (
     NFT_SET_FILTERED, NFT_SET_INSPECT_CG, NFT_SET_INSPECT_DST,
     NFT_SET_INSPECT_DST6, NFT_SET_INSPECT_SELF, NFT_SET_INSPECT_SELF6,
     NFT_SET_INSPECT_LIVE, NFT_SET_INSPECT_LIVE6, NFT_SET_INTERNAL4,
-    NFT_SET_INTERNAL6, NFT_SET_EGRESS_CG, NFT_SKELETON,
+    NFT_SET_INTERNAL6, NFT_SET_EGRESS_CG, NFT_SKELETON, NFT_BACKSTOP,
+    NFT_QUIC_BACKSTOP,
 )
 from vm_network_config import parse_vm_allow
 from workload_addr import allow_reserved_reason
@@ -567,13 +568,16 @@ class TestRuleOrderIsPinned(unittest.TestCase):
         ("loopback accept v6",      ("@wl_filtered", "oif lo", "ip6 daddr ::1", "accept")),
         ("re-originator egress",    ("@wl_egress_cg", "accept")),
         ("HTTP/3 drop, per workload", ("udp dport 443", "@wl_quic", "drop")),
+        # By the constants diagnose finds them by: renamed on one side only,
+        # the backstop reads 0 for ever.
         ("HTTP/3 backstop",         ("@wl_filtered", "udp dport 443", "counter drop",
-                                     'comment "quic backstop"')),
+                                     f'comment "{NFT_QUIC_BACKSTOP}"')),
         ("drop log",                ("@wl_filtered", "ct state new",
                                      "update @wl_lograte { meta skuid limit rate", "limit rate 20/second",
                                      'log prefix "wl-drop "', "flags skuid")),
         ("default drop, per workload", ("@wl_dropped", "drop")),
-        ("default drop backstop",   ("@wl_filtered", "counter drop", 'comment "backstop"')),
+        ("default drop backstop",   ("@wl_filtered", "counter drop",
+                                     f'comment "{NFT_BACKSTOP}"')),
     ]
 
     @classmethod
@@ -1455,6 +1459,100 @@ class TestContainerFilterShim(_FilterShim, unittest.TestCase):
     substrate = "CONTAINER"
     name = "web"
 
+class TestInternalDestinationsDiagnose(unittest.TestCase):
+    """The internal-destination guard and the `internal` exceptions, for
+    every inspected workload: the guard qualifies each inspector's cgroup
+    exemption on both substrates, and a name resolved differently by the
+    arming and by the inspector's load is refused at one of them."""
+
+    def setUp(self):
+        import diagnose_egress
+        self.mod = diagnose_egress
+
+    def _config(self, is_vm):
+        config = ({"vm": {"network": {"rule": [rule("nas.lan")]}}} if is_vm
+                  else {"network": {"rule": [rule("nas.lan")]}})
+        return SimpleNamespace(name="w", uid=10001, is_vm=is_vm,
+                               username="_wl-w", config=config,
+                               service_name="workload-w.service")
+
+    def check(self, is_vm=False, **probes):
+        probes.setdefault("unguarded", [])
+        probes.setdefault("excepted", [])
+        probes.setdefault("pinned", None)
+        return self.mod.internal_destinations_check(self._config(is_vm),
+                                                    **probes)
+
+    def test_either_substrate_without_the_guard_fails(self):
+        """The table outlives the RPM: a workload started before an upgrade
+        keeps the older chain, so its inspector is destination-blind while
+        every other signal is green."""
+        for is_vm in (True, False):
+            with self.subTest(is_vm=is_vm):
+                name, passed, msg, fix, _ = self.check(
+                    is_vm, unguarded=[NFT_SET_INTERNAL4])
+                self.assertEqual(name, "internal_destinations")
+                self.assertFalse(passed)
+                self.assertIn(NFT_SET_INTERNAL4, msg)
+                self.assertEqual(fix, "systemctl restart workload-w.service")
+
+    def test_the_guard_alone_passes_before_the_listener_has_loaded(self):
+        _, passed, msg, fix, warning = self.check()
+        self.assertTrue(passed)
+        self.assertFalse(warning)
+        self.assertIsNone(fix)
+        self.assertIn("guard is loaded", msg)
+
+    def test_pins_the_filter_holds_pass(self):
+        _, passed, msg, _, warning = self.check(
+            excepted=["192.168.0.5", "fd00::5"],
+            pinned={"nas.lan": ["192.168.0.5", "fd00:0::5"]})
+        self.assertTrue(passed)
+        self.assertFalse(warning, msg)
+        self.assertIn("1 internal name(s) at the same addresses", msg)
+
+    def test_pins_the_filter_does_not_hold_warn_both_ways(self):
+        _, passed, msg, fix, warning = self.check(
+            excepted=["192.168.0.5"], pinned={"nas.lan": ["192.168.0.6"]})
+        self.assertTrue(passed)
+        self.assertTrue(warning)
+        self.assertIn("the inspector dials 192.168.0.6, which the filter "
+                      "does not except", msg)
+        self.assertIn("the filter excepts 192.168.0.5", msg)
+        self.assertEqual(fix, "systemctl restart workload-w.service")
+
+    def test_a_name_pinned_to_nothing_warns(self):
+        _, _, msg, _, warning = self.check(pinned={"nas.lan": []})
+        self.assertTrue(warning)
+        self.assertIn("nas.lan resolved to no internal address", msg)
+
+    def test_the_exceptions_are_read_where_nft_names_the_uid_by_its_user(self):
+        def fake(*args):
+            name = args[-1]
+            if name in (NFT_SET_INTERNAL4, NFT_SET_INTERNAL6):
+                return {"nftables": [{"set": {"elem": ["10.0.0.0/8"]}}]}
+            if name == "wl_internal_ok4":
+                return {"nftables": [{"set": {"elem": [
+                    {"concat": ["_wl-w", "192.168.0.5"]},
+                    {"concat": ["_wl-other", "192.168.0.9"]}]}}]}
+            return {"nftables": [{"set": {"elem": []}}]}
+        with mock.patch.object(self.mod, "nft_json", fake):
+            _, _, msg, _, warning = self.mod.internal_destinations_check(
+                self._config(False), pinned={"nas.lan": ["192.168.0.5"]})
+        self.assertFalse(warning, msg)
+
+    def test_the_pins_are_read_from_the_status_file(self):
+        self.assertEqual(self.mod.pinned_addresses(
+            {"lists": {"internal_addresses": {"nas.lan": ["192.168.0.5"]}}}),
+            {"nas.lan": ["192.168.0.5"]})
+        self.assertIsNone(self.mod.pinned_addresses(None))
+
+    def test_an_uninspected_workload_gets_no_line(self):
+        config = SimpleNamespace(name="w", uid=10001, is_vm=False,
+                                 config={"network": {}})
+        self.assertIsNone(self.mod.internal_destinations_check(config))
+
+
 class TestEgressDiagnose(unittest.TestCase):
     """`diagnose`'s egress check.
 
@@ -1572,21 +1670,13 @@ class TestEgressDiagnose(unittest.TestCase):
             _, passed, _ = self.mod.vm_egress_check(self._config(egress="open"))
         self.assertTrue(passed)
 
-    def test_a_filtered_vm_without_the_guard_fails(self):
-        """The table outlives the RPM. A VM started before an upgrade keeps the
-        older chain, so its proxy is still destination-blind while every other
-        signal -- unit active, uid armed, allow entries present -- is green."""
-        with self._nft(guard=False):
-            _, passed, msg = self.mod.vm_egress_check(self._config())
-        self.assertFalse(passed)
-        self.assertIn(NFT_SET_INTERNAL4, msg)
-        self.assertIn("restart", msg)
-
-    def test_a_filtered_vm_with_the_guard_passes(self):
-        with self._nft(guard=True, dropped=0):
-            _, passed, msg = self.mod.vm_egress_check(self._config())
-        self.assertTrue(passed)
-        self.assertIn("egress filtered", msg)
+    def test_a_filtered_vm_passes_whatever_the_guard(self):
+        """The guard is internal_destinations_check's, on both substrates."""
+        for guard in (True, False):
+            with self.subTest(guard=guard), self._nft(guard=guard, dropped=0):
+                _, passed, msg = self.mod.vm_egress_check(self._config())
+            self.assertTrue(passed)
+            self.assertIn("egress filtered", msg)
 
     def test_bridged_vm_is_skipped_entirely(self):
         self.assertIsNone(self.mod.vm_egress_check(self._config(bridge="br0")))
@@ -2740,13 +2830,20 @@ class TestRung2Schema(unittest.TestCase):
         self.assertTrue(any("allow .default" in e and "resolver" in e
                             for e in errors), errors)
 
-    def test_a_wildcard_internal_entry_over_an_allowed_name_is_accepted(self):
-        """`*.nas.example` covers an allowed `a.nas.example`, so the entry is
-        live -- and a check that read the entry's `host` as a NAME against the
-        rules would call it dead and refuse a working config."""
+    def test_a_wildcard_internal_entry_is_refused(self):
+        """An entry is resolved at start and the addresses it resolved to
+        excepted, by the kernel and by the inspector's pin; a pattern has
+        none, and moatery's loader refuses one in `internal_expected`."""
+        errors = self._egress({
+            "rule": [rule("*.nas.example")],
+            "internal": [{"host": "*.nas.example", "reason": "lab range"}]})
+        self.assertTrue(any("[vm.network].internal: '*.nas.example' is a "
+                            "pattern" in e for e in errors), errors)
+
+    def test_an_internal_name_under_a_wildcard_rule_is_accepted(self):
         self.assertEqual(self._egress({
-            "rule": [rule("a.nas.example")],
-            "internal": [{"host": "*.nas.example", "reason": "lab range"}]}),
+            "rule": [rule("*.nas.example")],
+            "internal": [{"host": "a.nas.example", "reason": "lab range"}]}),
             [])
 
     def test_an_internal_entry_matching_nothing_at_all_is_still_refused(self):
@@ -2931,8 +3028,9 @@ class TestRung2Warnings(unittest.TestCase):
 
     def test_a_registration_domain_wildcard_warns_wherever_it_appears(self):
         for net in ({"rule": [rule("*.github.io")]},
-                    {"internal": [{"host": "*.pages.dev", "reason": "r"}]}):
-            with self.subTest(net=sorted(net)):
+                    {"rule": [rule("*.pages.dev", action="splice",
+                                   reason="r")]}):
+            with self.subTest(net=net):
                 self.assertTrue(any("register a label" in w
                                     for w in self._warn(net)), net)
 

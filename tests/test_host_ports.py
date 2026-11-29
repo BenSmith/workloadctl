@@ -33,6 +33,15 @@ class TestValidation(unittest.TestCase):
     def test_a_port_twice_is_refused(self):
         self.assertTrue(self._errors({**FILTERED, "host_ports": [1, 1]}))
 
+    def test_the_redirected_ports_are_refused(self):
+        """80 and 443 reach the inspector before the filter's allow elements,
+        so an element for either is armed and never matched."""
+        for port in (80, 443):
+            with self.subTest(port=port):
+                errors = self._errors({**FILTERED, "host_ports": [22, port]})
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"host_ports names {port}", errors[0])
+
     def test_an_unfiltered_container_is_refused(self):
         """It reaches the host already, through podman's hosts file."""
         errors = self._errors({"host_ports": [9835]})

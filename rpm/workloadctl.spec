@@ -95,8 +95,10 @@ Requires:       openssl
 # the inspector's start, whose broker times out starting, or whose responder
 # is denied at every start. 0.6.0 is the first named moatery, with the
 # programs these units run under /usr/libexec/moatery. 0.11.0 is the first
-# that reads ["*"] in an entry's methods as any method, which this
-# package's renderer writes: an earlier one denies every method there.
+# whose policy document is ranked rules and a `default`, which this package's
+# renderer writes, and which publishes inspect_policy.policy_from_document,
+# which validate and `rules` read the document through: an earlier one
+# refuses the document at the inspector's start, and lib/ cannot import it.
 Requires:       moatery >= 0.11.0
 # `workloadctl pcap` reads the host-side vantage back through tcpdump. Weak,
 # because capture is a diagnostic and `pcap -D` reports a missing tcpdump rather

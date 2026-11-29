@@ -91,7 +91,7 @@ INSPECT_STATUS_PUBLISHED = frozenset({
     ("internal_refusals_total",), ("caller_unresolved",), ("credentialed",),
     ("credential_unauthorized",), ("per_credential",),
     ("lists", "default"), ("lists", "rules"), ("lists", "credentials"),
-    ("lists", "request_filters"), ("record_failures",), ("bumped",),
+    ("lists", "internal_addresses"), ("lists", "request_filters"), ("record_failures",), ("bumped",),
     ("ech", "seen"), ("ech", "alarm"),
     ("mint", "mints"), ("mint", "hits"), ("mint", "blocked_mints"),
     ("mint", "blocked_hits"), ("mint", "throttled"), ("mint", "failed"),
@@ -308,6 +308,44 @@ class TestTheDocumentIsTheOneMoateryReads(unittest.TestCase):
                 default = self._load(vm_inspect_policy("web", net)).default
                 self.assertTrue(default.default)
                 self.assertEqual(default.action, action)
+
+    def test_a_container_is_spliced_exactly_where_the_loader_takes_splice(self):
+        """container_effective_tls_mode reads, from the TOML, what moatery's
+        loader accepts under tls "splice", so that a refusal is about the
+        rules and not about a mode workloadctl chose. If the two part, a
+        container is rendered spliced into a document the listener refuses,
+        or terminated where nothing needed reading."""
+        from container_network_config import container_effective_tls_mode
+        from egress_policy import render_default, render_rules
+        from moatery.inspect_policy import policy_from_document
+
+        def r(action, method="*", path="*", host="b.example", **extra):
+            return {"method": method, "host": host, "path": path,
+                    "action": action, **extra}
+        splice = r("splice", host="a.example", reason="no CA")
+        for net in (
+                {"rule": [splice]},
+                {"rule": [splice, r("block")]},
+                {"rule": [r("block", status=403)]},
+                {"rule": [r("block", path="/x")]},
+                {"rule": [r("block", method="GET")]},
+                {"rule": [r("allow")]},
+                {"rule": [splice], "default": {"action": "block"}},
+                {"rule": [splice], "default": {"action": "block",
+                                               "status": 403}},
+                {"rule": [splice], "default": {"action": "allow"}},
+                {"default": {"action": "block"}},
+        ):
+            with self.subTest(net=net):
+                try:
+                    policy_from_document({"tls": "splice",
+                                          "default": render_default(net),
+                                          "rules": render_rules(net)})
+                    loads = True
+                except ValueError:
+                    loads = False
+                self.assertEqual(container_effective_tls_mode(net) == "splice",
+                                 loads)
 
     def test_the_internal_list_is_carried_under_its_new_name(self):
         """The rendered key is `internal_expected`, not `internal`.
@@ -542,7 +580,8 @@ class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
         "internal_refusals_total": 1, "caller_unresolved": 1,
         "credentialed": 1, "credential_unauthorized": 1,
         "per_credential": {"tok": 1},
-        "lists": {"rules": [], "credentials": {"a.example": "tok"}},
+        "lists": {"rules": [], "credentials": {"a.example": "tok"},
+                  "internal_addresses": {"nas.lan": ["192.168.0.5"]}},
         "record_failures": 1, "bumped": 1, "ech": {"seen": 1, "alarm": 1},
         "mint": {"mints": 1, "hits": 1, "blocked_mints": 1, "blocked_hits": 1,
                  "throttled": 1, "failed": 1, "working_set": 1,
@@ -584,10 +623,12 @@ class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
 
     def test_every_path_read_is_a_published_key(self):
         import diagnose_inspect
+        from diagnose_egress import pinned_addresses
         from inspect_figures import figures
         asked = set()
         status = _Asked(self.STATUS, asked)
         figures(status)
+        pinned_addresses(status)
         for fragments in (
                 diagnose_inspect._binding_fragments,
                 diagnose_inspect._caller_identity_fragments,
@@ -597,7 +638,7 @@ class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
                 diagnose_inspect._ca_fragments):
             fragments(status)
         for path in (("dispositions", "allowed"), ("dispositions", "blocked"),
-                     ("lists", "credentials")):
+                     ("lists", "credentials"), ("lists", "internal_addresses")):
             self.assertIn(path, asked)
         unpublished = {p for p in asked
                        if not any(p[:len(k)] == k

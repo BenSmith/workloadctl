@@ -620,7 +620,8 @@ def toml_for(arm):
         'egress = "filtered"',
     ]
     if arm.default_allow:
-        lines.append('default = { action = "allow" }')
+        lines += ['default = { action = "allow" }',
+                  'default_reason = "the keyless and unlisted rows need it"']
     lines += [
         "",
         # Every [vm.network] scalar is above this line: the tables below end

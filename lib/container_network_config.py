@@ -12,10 +12,10 @@ import socket
 from typing import NamedTuple
 
 from config_parser import (
+    DEFAULT_RULE,
     infer_workload_mode,
     parse_rules,
     rule_is_whole_host_block,
-    validate_host_pattern,
 )
 from credential_entries import parse_credential_entries
 from moatery.inspect_document import normalize_hostname
@@ -214,23 +214,6 @@ def container_network_is_triggered(net: dict) -> bool:
                 or "default" in net)
 
 
-def _validate_container_host_pattern(pattern) -> list[str]:
-    """Validate one hostname pattern (a rule's or an `internal` entry's
-    `host`).
-
-    The container half of validate_host_pattern: it exists to state the two
-    sentences the container schema owns. There is no `egress` key here, so
-    an operator who wrote `*` is told to drop the table rather than to set a
-    key that does not exist -- which is the one place the VM's wording would be
-    actively wrong here.
-    """
-    return validate_host_pattern(
-        pattern,
-        allow_key="[[network.allow]]",
-        star_remedy=("which filters nothing but looks configured -- drop the "
-                     "[network] table entirely to run unfiltered"))
-
-
 def container_allow_resolve(entry: ContainerAllowEntry) -> list:
     """Resolve one [[network.allow]] entry to concrete addresses.
 
@@ -281,11 +264,6 @@ def container_tls_mode(net: dict) -> str | None:
     see module note above."""
     value = net.get("tls")
     return value if isinstance(value, str) and value.strip() else None
-
-
-def container_tls_reason(net: dict) -> str | None:
-    value = net.get("tls_reason")
-    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def container_ca_delivery(net: dict) -> str | None:
@@ -343,8 +321,9 @@ def container_effective_tls_mode(net: dict) -> str:
     Nothing needs decrypting when every rule is a splice or a whole-host
     block (rule_is_whole_host_block) and `default` is a block with no
     status: each is decided at the connection, before any request. Those
-    are what moatery's loader accepts under tls "splice". The status is
-    read from the file, since the loader gives every block one.
+    are what moatery's loader accepts under tls "splice"; the seam test
+    (tests/test_moatery_seam.py) holds the two equal. The status is read
+    from the file, since the loader gives every block one.
 
     Reporting code (diagnose/rules/egress) must call this, not read `tls`
     directly, because the key may be absent while an inspector runs in
@@ -353,7 +332,7 @@ def container_effective_tls_mode(net: dict) -> str:
     explicit = container_tls_mode(net)
     if explicit is not None:
         return explicit
-    default = net.get("default", {"action": "block"})
+    default = net.get("default", DEFAULT_RULE)
     default_is_bare_block = (isinstance(default, dict)
                              and default.get("action") == "block"
                              and "status" not in default)

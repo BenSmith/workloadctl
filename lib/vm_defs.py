@@ -259,18 +259,6 @@ EGRESS_DEFAULT = "filtered"
 # claiming a property it does not have.
 TLS_UNBUILT: dict[str, str] = {}
 
-# Parents anyone can register a label under, where a wildcard in a host list
-# authorises a name the *guest* chooses. Warning-only, deliberately: the list
-# cannot be exhaustive, and a stale copy shipped in an RPM that hard-fails a
-# valid config is worse than a line of output.
-REGISTRATION_DOMAIN_PARENTS = (
-    "github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app",
-    "vercel.app", "herokuapp.com", "azurewebsites.net", "cloudfront.net",
-    "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com",
-    "s3.amazonaws.com", "r2.dev", "ngrok.io", "trycloudflare.com",
-)
-
-
 # What [vm.cloud_init].seed_provides may name — the concerns a custom seed can
 # declare it handles itself, suppressing the matching completeness check in
 # build_cloud_init_iso.

@@ -41,7 +41,6 @@ from container_network_config import (
     container_internal_entries,
     container_runs_on_host_network,
     container_tls_mode,
-    container_tls_reason,
     container_uses_inspect,
     ContainerAllowEntry,
     ContainerCredential,
@@ -2386,13 +2385,10 @@ class TestContainerNetworkScalarParsing(unittest.TestCase):
         self.assertIsNone(container_tls_mode({}))
         self.assertEqual(container_tls_mode({"tls": "splice"}), "splice")
 
-    def test_tls_reason_ca_delivery_ca_mount_path(self):
-        net = {"tls_reason": " pinned cert ", "ca_delivery": "env",
-               "ca_mount_path": "/etc/ssl/wl-ca.pem"}
-        self.assertEqual(container_tls_reason(net), "pinned cert")
+    def test_ca_delivery_ca_mount_path(self):
+        net = {"ca_delivery": " env ", "ca_mount_path": "/etc/ssl/wl-ca.pem"}
         self.assertEqual(container_ca_delivery(net), "env")
         self.assertEqual(container_ca_mount_path(net), "/etc/ssl/wl-ca.pem")
-        self.assertIsNone(container_tls_reason({}))
         self.assertIsNone(container_ca_delivery({}))
         self.assertIsNone(container_ca_mount_path({}))
 
@@ -2812,7 +2808,7 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     the two sentences the container schema owns, which the shared body takes as
     arguments and cannot check for itself."""
 
-    # --- `internal` pattern shape (_validate_container_host_pattern) ---
+    # --- `internal` host shape (rules_validate.host_name_errors) ---
 
     def _internal(self, host):
         return validate_container_network(
@@ -2833,9 +2829,14 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
         self.assertTrue(any("contains a port" in e for e in errors), errors)
         self.assertTrue(any("[[network.allow]]" in e for e in errors), errors)
 
-    def test_bare_star_is_refused_as_filtering_nothing(self):
-        errors = self._internal("*")
-        self.assertTrue(any("filters nothing" in e for e in errors), errors)
+    def test_a_pattern_is_refused(self):
+        """An entry is resolved at start and its addresses excepted; a
+        pattern resolves to nothing, and moatery's loader refuses one."""
+        for host in ("*", "*.example.com", "nas[12].lan", "nas?.lan"):
+            with self.subTest(host=host):
+                errors = self._internal(host)
+                self.assertTrue(any("is a pattern" in e for e in errors),
+                                errors)
 
     def test_an_empty_pattern_is_refused(self):
         errors = self._internal("   ")
@@ -2845,13 +2846,13 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
         errors = validate_container_network({"internal": "example.com"})
         self.assertTrue(any("must be an array" in e for e in errors), errors)
 
-    def test_a_wildcard_pattern_is_accepted(self):
-        """The negative cases above are only meaningful beside this one: the
-        pattern rules must not have tightened into rejecting the ordinary
+    def test_a_name_under_a_wildcard_rule_is_accepted(self):
+        """The negative cases above are only meaningful beside this one: a
+        name the rules cover, a trailing root dot included, is the ordinary
         shape."""
         net = {"rule": [rule("*.example.com", action="splice", reason="r"),
                         rule("example.com", action="splice", reason="r")],
-               "internal": [{"host": "*.example.com", "reason": "r"},
+               "internal": [{"host": "git.example.com.", "reason": "r"},
                             {"host": "example.com", "reason": "r"}]}
         self.assertEqual(validate_container_network(net), [])
 
@@ -2950,7 +2951,8 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     def test_explicit_splice_requires_a_reason(self):
         errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls": "splice"})
-        self.assertTrue(any("requires tls_reason" in e for e in errors), errors)
+        self.assertTrue(any("has no `tls_reason`" in e for e in errors),
+                        errors)
 
     def test_splice_by_omission_requires_no_reason(self):
         """A workload whose rules are all splices is spliced because nothing
@@ -2962,7 +2964,8 @@ class TestValidateContainerNetworkAllowAndHostPatterns(unittest.TestCase):
     def test_a_reason_without_an_explicit_splice_is_refused(self):
         errors = validate_container_network({"rule": [PYPI_SPLICE],
                                              "tls_reason": "vendor image"})
-        self.assertTrue(any("was never chosen" in e for e in errors), errors)
+        self.assertTrue(any("tls = 'splice' is not written" in e
+                            for e in errors), errors)
 
     def test_explicit_splice_with_a_reason_is_clean(self):
         self.assertEqual(

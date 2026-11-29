@@ -25,7 +25,7 @@ from config_parser import SOCKET_DIR, workload_root_dir
 from diagnose_drops import egress_drops_check
 from diagnose_egress import (
     allow_drift_check, capture_check, container_resolver_check,
-    vm_egress_check, vm_network_check,
+    internal_destinations_check, vm_egress_check, vm_network_check,
 )
 from diagnose_image_age import image_age_check
 from diagnose_image_shift import image_shift_facts
@@ -803,6 +803,12 @@ def _egress_plane_checks(config, _check):
     drift_result = allow_drift_check(config)
     if drift_result:
         _check(*drift_result)
+
+    # Both substrates: every inspector's cgroup exemption is qualified by
+    # the guard, and `internal` is armed alike.
+    internal_result = internal_destinations_check(config)
+    if internal_result:
+        _check(*internal_result)
 
     # Both substrates: the counted elements and the drop log are keyed on
     # the uid, whatever produced the socket.

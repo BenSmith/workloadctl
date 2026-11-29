@@ -34,8 +34,8 @@ import json
 import os
 from pathlib import Path
 
-from config_parser import (SOCKET_DIR, infer_workload_mode, parse_rules,
-                           rule_credential)
+from config_parser import (DEFAULT_RULE, SOCKET_DIR, infer_workload_mode,
+                           parse_rules, rule_credential)
 from container_network_config import (
     container_effective_tls_mode,
     container_internal_entries,
@@ -335,11 +335,6 @@ def inspect_logs_directory(name: str) -> str:
     return str(inspect_record_dir(name).relative_to(LOG_BASE))
 
 
-# Absent `default` is a block: the stance "filtered" already means. moatery
-# requires the key, so the document always states it.
-DEFAULT_RULE = {"action": "block"}
-
-
 def render_rules(net: dict, *, broker_ids_for: str | None = None) -> list[dict]:
     """The `rules` of one workload's document, in file order.
 
@@ -379,8 +374,10 @@ def render_rules(net: dict, *, broker_ids_for: str | None = None) -> list[dict]:
 
 
 def render_default(net: dict):
-    """The document's `default`: the table written, or DEFAULT_RULE."""
-    return net["default"] if "default" in net else dict(DEFAULT_RULE)
+    """The document's `default`: a copy of the table written, or of
+    DEFAULT_RULE."""
+    default = net.get("default", DEFAULT_RULE)
+    return dict(default) if isinstance(default, dict) else default
 
 
 def vm_inspect_policy(name: str, net: dict) -> dict:

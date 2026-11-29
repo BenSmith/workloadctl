@@ -15,37 +15,31 @@ Installed to /usr/libexec/workloadctl/container_validate.py.
 """
 from container_network_config import (
     ContainerCredential,
-    _validate_container_host_pattern,
     container_ca_delivery,
     container_ca_mount_path,
     container_effective_tls_mode,
     container_network_is_triggered,
     container_runs_on_host_network,
     container_tls_mode,
-    container_tls_reason,
 )
 from credential_entries import validate_credential_entries
-from egress_policy import container_uses_resolve
+from egress_policy import container_inspect_policy, container_uses_resolve
 from guest_ca import RESERVED_GUEST_ENV
+from moatery.egress_plane import CLEARTEXT, TLS
 from moatery.inspect_document import TLS_DEFAULT, TLS_MODES
-from rules_validate import internal_is_reachable, validate_rules
+from rules_validate import (
+    default_reason_errors,
+    entry_key_errors,
+    http2_errors,
+    tls_reason_errors,
+    validate_internal,
+    validate_rules,
+)
 
 CONTAINER_NETWORK_KEYS = (
-    "mode", "ports", "allow", "internal", "rule", "default", "credential",
-    "tls", "tls_reason", "ca_delivery", "ca_mount_path", "host_ports")
-
-
-def _unknown_entry_keys(table: str, item: dict, keys: tuple) -> list[str]:
-    """An entry's keys it does not take. A [network] scalar written below a
-    [[network.<table>]] header lands in that entry, not in [network]."""
-    unknown = sorted(set(item) - set(keys))
-    if not unknown:
-        return []
-    misplaced = [k for k in unknown if k in CONTAINER_NETWORK_KEYS]
-    hint = (f"; {', '.join(map(repr, misplaced))} belong in [network], "
-            f"above the first [[network.*]] table" if misplaced else "")
-    return [f"[[network.{table}]] has {', '.join(map(repr, unknown))}, which "
-            f"it does not take; its keys are {', '.join(keys)}{hint}"]
+    "mode", "ports", "allow", "internal", "rule", "default", "default_reason",
+    "credential", "tls", "tls_reason", "ca_delivery", "ca_mount_path",
+    "host_ports")
 
 
 # The alphabet a podman publish spec may contain:
@@ -116,6 +110,16 @@ def _validate_host_ports(net: dict, config: dict | None) -> list[str]:
     errors = []
     if len(set(raw)) != len(raw):
         errors.append(f"[network].host_ports lists a port twice: {raw!r}")
+    redirected = sorted({p for p in raw
+                         if p in (CLEARTEXT.guest_port, TLS.guest_port)})
+    if redirected:
+        # Redirected into the inspector before the filter's allow elements
+        # are consulted, so an element for either would be armed and never
+        # matched.
+        errors.append(
+            f"[network].host_ports names {', '.join(map(str, redirected))}, "
+            f"which this workload's inspector receives before the filter "
+            f"admits anything -- host_ports is for the host's other ports")
     if not container_uses_resolve(config if config is not None
                                   else {"network": net}):
         errors.append(
@@ -158,15 +162,7 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     errors.extend(validate_publish_ports(net.get("ports"), "[network].ports"))
     errors.extend(_validate_host_ports(net, config))
 
-    # Refused by name, as [[vm.network.http2]] is: the table is not
-    # read, and one accepted without a word reads as h2 kept for the host.
-    if "http2" in net:
-        errors.append(
-            "[[network.http2]] is not accepted: the egress inspector relays "
-            "no HTTP/2, so a terminated host is offered http/1.1 alone. A "
-            "host that must keep h2 is spliced: write a [[network.rule]] "
-            "with action = 'splice' and the entry's reason, and it is not "
-            "decrypted. Drop the entry if the host takes HTTP/1.1.")
+    errors.extend(http2_errors(net, "[network]"))
 
     # --- mode = "host" ---
     # First, and on its own: every other rule below describes how to spell an
@@ -176,8 +172,9 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     on_host_network = (container_runs_on_host_network(config)
                        if config is not None else net.get("mode") == "host")
     if on_host_network:
-        named = [key for key in ("rule", "default", "allow", "internal",
-                                 "tls", "ca_delivery", "credential")
+        named = [key for key in ("rule", "default", "default_reason", "allow",
+                                 "internal", "tls", "ca_delivery",
+                                 "credential")
                  if net.get(key)]
         if named:
             keys = ", ".join(f"[network].{k}" for k in named)
@@ -207,8 +204,9 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             errors.append(f"[network].allow entries are tables with `host` "
                           f"or `address`, `port` and `reason`, got {item!r}")
             continue
-        errors.extend(_unknown_entry_keys(
-            "allow", item, ("host", "address", "port", "reason")))
+        errors.extend(entry_key_errors(
+            "allow", item, ("host", "address", "port", "reason"),
+            scalar="[network]", section_keys=CONTAINER_NETWORK_KEYS))
         host = item.get("host")
         host = host.strip() if isinstance(host, str) and host.strip() else None
         address = item.get("address")
@@ -246,33 +244,10 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
                 f"like [[network.internal]] does")
 
     # --- [[network.internal]] -- shape + reason ---
-    internal_hosts: list[str] = []
-    raw_internal = net.get("internal", [])
-    if not isinstance(raw_internal, list):
-        errors.append(f"[network].internal must be an array of "
-                      f"[[network.internal]] tables, got "
-                      f"{type(raw_internal).__name__}")
-        raw_internal = []
-    for item in raw_internal:
-        if not isinstance(item, dict):
-            errors.append(f"[network].internal entries are tables with "
-                          f"`host` and `reason`, got {item!r}")
-            continue
-        errors.extend(_unknown_entry_keys("internal", item, ("host", "reason")))
-        if "host" not in item:
-            errors.append(f"[network].internal: entry {item!r} has no `host`")
-            continue
-        problems = _validate_container_host_pattern(item.get("host"))
-        if problems:
-            errors.extend(f"[network].internal: {p}" for p in problems)
-            continue
-        host = item["host"].strip()
-        internal_hosts.append(host)
-        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
-            errors.append(
-                f"[network].internal: {host!r} has no `reason`; it is a "
-                f"bypass of the internal-destination drop and carries one "
-                f"like [[network.allow]] does")
+    internal_hosts, internal_errors = validate_internal(
+        net, scalar="[network]", allow_table="[[network.allow]]",
+        section_keys=CONTAINER_NETWORK_KEYS)
+    errors.extend(internal_errors)
 
     # --- [[network.credential]] -- shape ---
     credentials, credential_errors = validate_credential_entries(
@@ -283,20 +258,14 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
     # --- [[network.rule]] and `default` ---
     explicit_tls = container_tls_mode(net)
     effective_tls = container_effective_tls_mode(net)
-    policy, rule_errors = validate_rules(
-        net, scalar="[network]",
+    _policy, rule_errors = validate_rules(
+        net, scalar="[network]", document=container_inspect_policy(None, net),
         tls=effective_tls if effective_tls in TLS_MODES else TLS_DEFAULT,
-        credentials=credentials, credential_table="[[network.credential]]")
+        internal=internal_hosts, credentials=credentials,
+        credential_table="[[network.credential]]",
+        section_keys=CONTAINER_NETWORK_KEYS)
     errors.extend(rule_errors)
-
-    if policy is not None:
-        for host in internal_hosts:
-            if not internal_is_reachable(policy, host):
-                errors.append(
-                    f"[network].internal: {host!r} is allowed by no rule and "
-                    f"not by `default`, so the entry excepts a destination "
-                    f"the workload is refused before the exception is "
-                    f"reached. Add a rule allowing it, or drop this entry")
+    errors.extend(default_reason_errors(net, "[network]"))
 
     # --- The `tls` scalar itself, and its `tls_reason` interlock ---
     #
@@ -309,24 +278,7 @@ def validate_container_network(net: dict, config: dict | None = None) -> list[st
             f"{explicit_tls!r}. It is normally omitted -- the mode is computed "
             f"from the rules and `default`")
 
-    tls_reason = container_tls_reason(net)
-    if explicit_tls == "splice" and tls_reason is None:
-        # Same rule as the VM's, for the same reason: this is the widest bypass
-        # in the schema (every host, not a named one), and every narrower one
-        # -- allow, internal, a splice rule -- carries a written reason.
-        errors.append(
-            "[network].tls = 'splice' requires tls_reason. Writing it "
-            "explicitly gives up per-request policy on EVERY host, which is "
-            "wider than any splice rule; the person deciding "
-            "months from now whether the bypass is still needed is not the one "
-            "opening it. (Reaching splice because every rule is a splice or "
-            "a whole-host block needs no reason -- nothing narrower was "
-            "given up.)")
-    if tls_reason is not None and explicit_tls != "splice":
-        errors.append(
-            "[network].tls_reason is set but tls = 'splice' is not written "
-            "explicitly -- a reason recording a bypass that was never chosen "
-            "sends a reviewer looking for an exposure that is not there")
+    errors.extend(tls_reason_errors(net, "[network]", effective_tls))
 
     # The interlock between the computed tls mode and ca_delivery.
     ca_delivery = container_ca_delivery(net)

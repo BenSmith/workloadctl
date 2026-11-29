@@ -13,11 +13,8 @@ in vm_network_config and container_network_config.
 Installed to /usr/libexec/workloadctl/config_parser.py.
 """
 
-import re
 from pathlib import Path
 from typing import NamedTuple
-
-from moatery.egress_plane import CLEARTEXT, TLS
 
 
 # Persistent workload data directory
@@ -123,57 +120,13 @@ def rule_credential(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+# An absent `default` is a block: the stance "filtered" already means.
+# moatery requires the key, so the document always states it.
+DEFAULT_RULE = {"action": "block"}
+
+
 def rule_is_whole_host_block(rule: RuleEntry) -> bool:
     """A block of every method and path with no status written: one that
     refuses a connection before any request is read."""
     return (rule.action == "block" and rule.method == "*"
             and rule.path == "*" and rule.status is None)
-
-
-# --- Shared hostname matching ---
-#
-# The one normalisation every hostname decision in this design is made under.
-# Both substrates use it: a validator that normalised with `.rstrip(".")`
-# would strip a doubled trailing dot the enforcer keeps, and then disagree
-# with the listener about what a name is. It lives at the bottom of the
-# layering because everything above matches against it and nothing here
-# needs anything above.
-
-
-HOST_PATTERN_RE = re.compile(r"^[A-Za-z0-9*?.\[\]!_-]+$")
-
-
-def validate_host_pattern(pattern, *, allow_key: str,
-                          star_remedy: str) -> list[str]:
-    """Validate one hostname pattern. Returns error strings, unprefixed --
-    every caller prefixes them with the table and key it read them from.
-
-    The two keyword arguments are the whole of what the two substrates disagree
-    about: which array carries a destination that names a port, and what an
-    operator who wrote `*` should do instead. Everything else -- a scheme, a
-    path, a port, the character class -- is a property of an fnmatch hostname
-    pattern and not of the substrate matching it, which is why this was worth
-    stating once. It was stated twice for as long as this module could not
-    import vm.py, and both copies were called only from functions that already
-    import vm.py lazily, so the constraint never actually bound.
-    """
-    if not isinstance(pattern, str):
-        return [f"entries must be strings, got {pattern!r}"]
-    text = pattern.strip()
-    if not text:
-        return ["entries must not be empty"]
-    if "://" in text:
-        return [f"{pattern!r} looks like a URL -- patterns match the hostname "
-                f"only, so drop the scheme"]
-    if "/" in text:
-        return [f"{pattern!r} contains a path -- patterns match the hostname "
-                f"only, so a path never matches"]
-    if ":" in text:
-        return [f"{pattern!r} contains a port -- hostname policy applies to "
-                f"the redirected ports ({CLEARTEXT.guest_port} and "
-                f"{TLS.guest_port}) only; use {allow_key} for other ports"]
-    if text == "*":
-        return [f"'*' matches every host, {star_remedy}"]
-    if not HOST_PATTERN_RE.match(text):
-        return [f"{pattern!r} is not a hostname or fnmatch pattern"]
-    return []

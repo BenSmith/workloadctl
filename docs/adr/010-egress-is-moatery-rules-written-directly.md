@@ -26,10 +26,13 @@ on any host.
   any key it does not take, so one left in a config is an error.
 - **`default` is a block unless the config says otherwise.** An absent
   `default` renders `{action = "block"}`. `default = {action = "allow"}`
-  allows anything on 80 and 443 that no rule blocks. A key is still sent
-  only on a request whose deciding rule names the credential.
+  allows anything on 80 and 443 that no rule blocks, and carries a
+  `default_reason`, as a whole-workload splice carries `tls_reason`; a rule
+  allowing every method, host and path is refused in its favour. A key is
+  still sent only on a request whose deciding rule names the credential.
 - **moatery's loader is the validator.** `validate` renders the
-  document and calls `policy_from_document`; its refusal is the error,
+  document with the substrate's own renderer and calls
+  `policy_from_document`; its refusal is the error,
   prefixed with the table it came from (`lib/rules_validate.py`,
   `validate_rules`). workloadctl checks only what is its own: the
   table's keys, `reason`, methods the inspector never sees, the

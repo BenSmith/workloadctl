@@ -1,5 +1,5 @@
 """`diagnose`'s drop line: the workload's own count, what it was refused,
-and the line that would admit it."""
+and what would admit it, named but not offered as the fix."""
 import unittest
 from types import SimpleNamespace
 
@@ -58,38 +58,43 @@ class TestDropsCheck(unittest.TestCase):
         self.assertIn("wl_dropped", msg)
         self.assertIn("systemctl restart workload-web.service", fix)
 
-    def test_a_refused_destination_is_named_with_its_allow_line(self):
+    def test_a_refused_destination_is_named_with_what_would_admit_it(self):
+        """Named, not prescribed: the destination is whatever the workload
+        dialled, so a fix line would let it choose what the operator is told
+        to allow."""
         _, passed, msg, fix, warning = check(container(), dropped=(3, 180),
                                              log_lines=[TCP])
         self.assertTrue(passed)
         self.assertTrue(warning)
+        self.assertIsNone(fix)
         self.assertIn("tcp 203.0.113.5:5432 x1", msg)
-        self.assertIn('[[network.allow]] address = "203.0.113.5", port = 5432',
-                      fix)
+        self.assertIn('admitted only by [[network.allow]] address = '
+                      '"203.0.113.5", port = 5432', msg)
 
     def test_an_address_allow_refuses_is_not_offered_as_an_allow_line(self):
         """An inspector listener address: the filter would refuse the entry
         the remedy suggested."""
         line = TCP.replace("DST=203.0.113.5", "DST=198.18.0.9")
-        _, _, _, fix, _ = check(container(), log_lines=[line])
-        self.assertNotIn("[[network.allow]]", fix)
-        self.assertIn("no allow entry can admit it", fix)
+        _, _, msg, _, _ = check(container(), log_lines=[line])
+        self.assertNotIn("[[network.allow]]", msg)
+        self.assertIn("no allow entry can admit it", msg)
 
     def test_a_vms_allow_line_is_under_vm_network(self):
-        _, _, _, fix, _ = check(vm(), log_lines=[TCP])
-        self.assertIn("[[vm.network.allow]]", fix)
+        _, _, msg, _, _ = check(vm(), log_lines=[TCP])
+        self.assertIn("[[vm.network.allow]]", msg)
 
     def test_a_dial_to_the_host_is_pointed_at_host_ports(self):
         line = TCP.replace("DST=203.0.113.5", "DST=192.0.2.66")
-        _, _, _, fix, _ = check(container(), log_lines=[line])
-        self.assertIn("host_ports = [5432]", fix)
-        self.assertNotIn("[[network.allow]]", fix)
+        _, _, msg, _, _ = check(container(), log_lines=[line])
+        self.assertIn("host_ports = [5432]", msg)
+        self.assertNotIn("[[network.allow]]", msg)
 
     def test_a_lookup_of_the_host_name_is_pointed_at_host_ports(self):
-        _, _, _, fix, warning = check(
+        _, _, msg, fix, warning = check(
             container(), unlisted={"host.containers.internal": 2})
         self.assertTrue(warning)
-        self.assertIn("host_ports", fix)
+        self.assertIsNone(fix)
+        self.assertIn("host_ports", msg)
 
     def test_the_backstop_is_reported_as_a_wiring_fault(self):
         _, passed, msg, _, warning = check(container(), backstop=4)

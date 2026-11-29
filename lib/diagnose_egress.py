@@ -6,6 +6,7 @@ The VM's network posture and its egress plane, the container resolver's
 reachability, drift between the allow-list on disk and the sets in the
 kernel, and the packet-capture chains.
 """
+import ipaddress
 from pathlib import Path
 
 from container_network_config import (
@@ -22,9 +23,12 @@ from netfilter_state import (
     nft_set_elements, owned_elements,
 )
 from nft import nft_json
+from inspect_figures import read_inspect_status
+from nft_elements import internal_ok_uid_elements
 from nft_constants import (
     NFT_SET_ALLOW4, NFT_SET_ALLOW6, NFT_SET_FILTERED,
-    NFT_SET_INTERNAL4, NFT_SET_INTERNAL6, NFT_TABLE,
+    NFT_SET_INTERNAL4, NFT_SET_INTERNAL6, NFT_SET_INTERNAL_OK4,
+    NFT_SET_INTERNAL_OK6, NFT_TABLE,
 )
 from pcap import PCAP_CHAINS, pcap_unit_name
 from substrate import service_active
@@ -112,27 +116,6 @@ def vm_egress_check(config) -> tuple[str, bool, str] | None:
                 f"config says otherwise. Restart it to re-arm: "
                 f"systemctl restart workload-{config.name}.service")
 
-    # The internal-destination guard is host-global, and qualifies the cgroup
-    # exemption of the inspector every filtered VM has. Checked here rather
-    # than trusted because the table outlives the RPM that installed it: nft
-    # state is kernel state until reboot, and the skeleton is only re-applied
-    # by a VM unit's ExecStartPre. A host upgraded to a workloadctl that ships the guard keeps
-    # the OLD chain for every VM still running from before the upgrade, and
-    # every other signal on that VM stays green while its inspector can still
-    # reach RFC 1918.
-    unguarded = [name for name in (NFT_SET_INTERNAL4, NFT_SET_INTERNAL6)
-                 if not nft_set_elements(
-                     nft_json("list", "set", *table, name))]
-    if unguarded:
-        return ("vm_egress", False,
-                f"egress is filtered on uid {uid}, but {' and '.join(unguarded)} "
-                f"{'is' if len(unguarded) == 1 else 'are'} missing or empty — "
-                f"this VM's egress inspector is NOT restricted from "
-                f"connecting to internal addresses. The loaded table "
-                f"predates the guard; "
-                f"restart to reload it: "
-                f"systemctl restart workload-{config.name}.service")
-
     allowed = []
     for set_name in (NFT_SET_ALLOW4, NFT_SET_ALLOW6):
         payload = nft_json("list", "set", *table, set_name)
@@ -162,6 +145,98 @@ def vm_egress_check(config) -> tuple[str, bool, str] | None:
     return ("vm_egress", True,
             f"egress filtered on uid {uid} with {len(allowed)} allow "
             f"entr{'y' if len(allowed) == 1 else 'ies'}{tail}")
+
+
+def pinned_addresses(status) -> dict | None:
+    """What each `internal_expected` name was pinned to when the listener
+    loaded its policy, or None before it has written a status file."""
+    if not status:
+        return None
+    lists = status.get("lists") or {}
+    pins = lists.get("internal_addresses")
+    return pins if isinstance(pins, dict) else None
+
+
+def _address(text):
+    try:
+        return ipaddress.ip_address(str(text))
+    except ValueError:
+        return str(text)
+
+
+def internal_destinations_check(config, *, unguarded=PROBE, excepted=PROBE,
+                                pinned=PROBE):
+    """(name, passed, message, fix, warning) for the internal-destination
+    guard and the `internal` exceptions, or None if nothing is inspected.
+
+    The guard is host-global and qualifies the cgroup exemption of every
+    workload's inspector, on both substrates. It is checked rather than
+    trusted because the table outlives the RPM that installed it: nft state
+    is kernel state until reboot, and the skeleton is only re-applied by a
+    workload's start, so a workload started before an upgrade keeps the old
+    chain while every other signal on it is green.
+
+    An `internal` name is resolved twice: by the arming, into the uid's
+    wl_internal_ok elements, and by the inspector when it loads its policy,
+    into the addresses it will dial. A name that answered differently
+    between the two is refused at one or the other, intermittently.
+    """
+    if not _uses_inspect(config):
+        return None
+    try:
+        uid = config.uid
+    except Exception:
+        return None
+    table = NFT_TABLE.split()
+    if unguarded is PROBE:
+        unguarded = [name for name in (NFT_SET_INTERNAL4, NFT_SET_INTERNAL6)
+                     if not nft_set_elements(
+                         nft_json("list", "set", *table, name))]
+    restart = f"systemctl restart {config.service_name}"
+    if unguarded:
+        return ("internal_destinations", False,
+                f"{' and '.join(unguarded)} "
+                f"{'is' if len(unguarded) == 1 else 'are'} missing or empty — "
+                f"this workload's egress inspector is NOT restricted from "
+                f"connecting to internal addresses. The loaded table predates "
+                f"the guard; restart to reload it", restart, False)
+    if excepted is PROBE:
+        # nft names the uid half by its user where it can.
+        excepted = [elem.split(" . ", 1)[1]
+                    for name in (NFT_SET_INTERNAL_OK4, NFT_SET_INTERNAL_OK6)
+                    for elem in internal_ok_uid_elements(
+                        uid, nft_json("list", "set", *table, name),
+                        user_name=getattr(config, "username", None))]
+    if pinned is PROBE:
+        pinned = pinned_addresses(read_inspect_status(config.name))
+    msg = "the internal-destination guard is loaded"
+    if pinned is None:
+        return ("internal_destinations", True, msg, None, False)
+    held = {_address(a) for addresses in pinned.values() for a in addresses}
+    armed = {_address(a) for a in excepted}
+    unpinned = sorted(name for name, addresses in pinned.items()
+                      if not addresses)
+    dropped = sorted(map(str, held - armed))
+    unused = sorted(map(str, armed - held))
+    if not (unpinned or dropped or unused):
+        if pinned:
+            msg += (f"; {len(pinned)} internal name(s) at the same addresses "
+                    f"in the inspector and the filter")
+        return ("internal_destinations", True, msg, None, False)
+    parts = []
+    if unpinned:
+        parts.append(f"{', '.join(unpinned)} resolved to no internal address "
+                     f"when the inspector loaded, so it is dialled at none")
+    if dropped:
+        parts.append(f"the inspector dials {', '.join(dropped)}, which the "
+                     f"filter does not except, so it drops the dial")
+    if unused:
+        parts.append(f"the filter excepts {', '.join(unused)}, which the "
+                     f"inspector will not dial")
+    return ("internal_destinations", True,
+            f"{msg}, but its internal names resolved differently at the "
+            f"arming and at the inspector's load: " + "; ".join(parts),
+            restart, True)
 
 
 RESOLV_CONF = Path("/etc/resolv.conf")

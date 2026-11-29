@@ -2124,9 +2124,10 @@ def check_drops():
 
     d = cli("diagnose", FILTERED, timeout=120)
     text = " ".join((d.stdout + d.stderr).split())
-    record("drops: diagnose names the destination and the allow entry",
+    record("drops: diagnose names the destination and what would admit it",
            f"tcp {REFUSED_ADDR}:{REFUSED_PORT}" in text
-           and f'address = "{REFUSED_ADDR}", port = {REFUSED_PORT}' in text,
+           and (f'admitted only by [[network.allow]] address = '
+                f'"{REFUSED_ADDR}", port = {REFUSED_PORT}') in text,
            text[text.find("dropped"):][:140] if "dropped" in text
            else text[:140])
 

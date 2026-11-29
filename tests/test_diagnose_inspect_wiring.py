@@ -147,6 +147,15 @@ class InspectCheckIsWiredTests(unittest.TestCase):
         """
         self.assertIn("vm_inspect", self._names("app2"))
 
+    def test_the_internal_destinations_line_is_every_inspected_workloads(self):
+        """The guard qualifies every inspector's cgroup exemption, so a
+        filtered container is asked it as a filtered VM is."""
+        for name, wired in (("vm1", True), ("app2", True), ("vm2", False),
+                            ("app", False)):
+            with self.subTest(name=name):
+                self.assertEqual("internal_destinations" in self._names(name),
+                                 wired)
+
     def test_the_vm_check_order_survives_the_hoist(self):
         # The inspector's line has to reach an operator between confinement
         # and the resolver, because that is the order a guest meets the

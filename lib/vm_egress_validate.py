@@ -4,61 +4,29 @@ Everything a filtered or inspected VM may say about its egress -- `rule`,
 `default`, `internal`, `credential`, `allow` -- and every way those
 declarations can contradict each other or the substrate. The entry point is
 validate_egress, called from vm_validate.validate_vm_network once the shape
-of the section itself has been checked. The rules themselves are
-rules_validate's; nothing here renders a unit, an nft element or a policy
-document.
+of the section itself has been checked. The keys both substrates share
+are rules_validate's, which reads the document vm_inspect_policy renders;
+nothing here writes a unit, an nft element or a policy document.
 
 Installed to /usr/libexec/workloadctl/vm_egress_validate.py.
 """
 
 from broker_config import VmCredential
-from config_parser import parse_rules, validate_host_pattern
+from config_parser import parse_rules
+from egress_policy import vm_inspect_policy
 from moatery.inspect_document import TLS_DEFAULT, TLS_MODES
 from credential_entries import validate_credential_entries
 from guest_ca import RESERVED_GUEST_ENV
-from rules_validate import internal_is_reachable, validate_rules
+from rules_validate import (
+    default_reason_errors,
+    http2_errors,
+    tls_reason_errors,
+    validate_internal,
+    validate_rules,
+)
 from vm_defs import EGRESS_DEFAULT, EGRESS_MODES, TLS_UNBUILT
-from vm_network_config import VmAllowEntry, parse_vm_allow
+from vm_network_config import VM_NETWORK_KEYS, VmAllowEntry, parse_vm_allow
 
-
-def _validate_host_reason_entries(entries, key: str, reason_clause: str):
-    """Shape-check an array of [[vm.network.<key>]] `host`/`reason` tables.
-
-    Returns (hosts, errors). `hosts` holds the stripped `host` of every entry
-    whose host was well-formed, in file order, for the caller's own rule.
-    """
-    errors: list[str] = []
-    hosts: list[str] = []
-    if not isinstance(entries, list):
-        errors.append(
-            f"[vm.network].{key} must be an array of [[vm.network.{key}]] "
-            f"tables, got {type(entries).__name__}")
-        return hosts, errors
-    for item in entries:
-        if not isinstance(item, dict):
-            errors.append(
-                f"[vm.network].{key} entries are tables with `host` and "
-                f"`reason`, got {item!r}")
-            continue
-        unknown = sorted(set(item) - {"host", "reason"})
-        if unknown:
-            errors.append(
-                f"[vm.network].{key}: unknown key(s) {', '.join(unknown)}; an "
-                f"entry carries `host` and `reason` only")
-        if "host" not in item:
-            errors.append(f"[vm.network].{key}: entry {item!r} has no `host`")
-            continue
-        host = item.get("host")
-        problems = _validate_proxy_host(host)
-        if problems:
-            errors.extend(f"[vm.network].{key}: {p}" for p in problems)
-            continue
-        host = host.strip()
-        hosts.append(host)
-        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
-            errors.append(f"[vm.network].{key}: {host!r} has no `reason`; "
-                          f"{reason_clause}")
-    return hosts, errors
 
 def _validate_credentials(net: dict) -> tuple[list[VmCredential], list[str]]:
     """Validate [[vm.network.credential]]. Returns (credentials, errors).
@@ -131,78 +99,26 @@ def validate_egress(net: dict) -> list[str]:
     # ADR 008 decision 2: splicing is a named exemption carrying a written
     # reason, never a default and never implicit. A splice rule carries one;
     # so does the whole-workload hatch, which has no rule to hang it on.
-    #
-    # Ordered so a bad mode is reported alone: `tls = "splic"` is a typo, and
-    # a second error telling the operator to justify a mode they did not ask
-    # for is noise on top of the one line they need.
-    tls_reason = net.get("tls_reason")
-    has_reason = isinstance(tls_reason, str) and bool(tls_reason.strip())
-    if tls == "splice" and not has_reason:
-        errors.append(
-            "[vm.network].tls = 'splice' has no `tls_reason` — this is the "
-            "widest bypass in this schema: it splices EVERY host the workload "
-            "reaches, not a named one, and .allow, .internal and every splice "
-            "rule carry a written reason. "
-            "Without one, nothing in this file distinguishes a workload "
-            "spliced because its guest cannot be re-seeded with the CA from "
-            "one spliced because nobody tried. Add "
-            "tls_reason = \"why this guest cannot be terminated\" beside it, "
-            "or leave the workload on the default tls = 'inspect' and splice "
-            "only the hosts that need it with [[vm.network.rule]] tables of "
-            "action = 'splice', which is the narrower hatch and the one to "
-            "reach for first.")
-    elif tls_reason is not None and tls != "splice":
-        # Not merely inert: the key asserts the workload is spliced whole, and
-        # it is not, which sends a reviewer looking for an exposure that is
-        # not there.
-        effective = tls if tls is not None else TLS_DEFAULT
-        errors.append(
-            f"[vm.network].tls_reason is set but .tls is {effective!r} — the "
-            f"key records why a WHOLE workload skips termination, and this "
-            f"one does not skip it. Set tls = 'splice' if that was the "
-            f"intent, or drop tls_reason and put the justification on the "
-            f"splice rules, which carry `reason` per host.")
+    errors.extend(tls_reason_errors(
+        net, "[vm.network]", tls if tls in TLS_MODES else TLS_DEFAULT))
 
-    internal_hosts, internal_errors = _validate_host_reason_entries(
-        net.get("internal", []), "internal",
-        "it is a bypass of the internal-destination drop and carries one "
-        "like `allow` does")
+    internal_hosts, internal_errors = validate_internal(
+        net, scalar="[vm.network]", allow_table="[[vm.network.allow]]",
+        section_keys=VM_NETWORK_KEYS)
     errors.extend(internal_errors)
 
-    # The inspector relays no HTTP/2: every terminated connection is offered
-    # http/1.1 alone. A host that needs h2 is spliced, and saying so is the
-    # operator's decision, since a splice is never decrypted and a
-    # terminated host is.
-    if "http2" in net:
-        errors.append(
-            "[[vm.network.http2]] is not accepted: the egress inspector "
-            "relays no HTTP/2, so a terminated host is offered http/1.1 "
-            "alone. A host that must keep h2 is spliced: write a "
-            "[[vm.network.rule]] with action = 'splice' and the entry's "
-            "reason, and it is not decrypted. Drop the entry if the host "
-            "takes HTTP/1.1.")
+    errors.extend(http2_errors(net, "[vm.network]"))
 
     credentials, credential_errors = _validate_credentials(net)
     errors.extend(credential_errors)
 
     policy, rule_errors = validate_rules(
-        net, scalar="[vm.network]",
+        net, scalar="[vm.network]", document=vm_inspect_policy(None, net),
         tls=tls if tls in TLS_MODES else TLS_DEFAULT,
-        credentials=credentials, credential_table="[[vm.network.credential]]")
+        internal=internal_hosts, credentials=credentials,
+        credential_table="[[vm.network.credential]]",
+        section_keys=VM_NETWORK_KEYS)
     errors.extend(rule_errors)
-
-    if policy is not None:
-        for host in internal_hosts:
-            # A dead entry here fails in the direction nobody notices until
-            # the host is needed: the guest gets `403 <host> resolves to an
-            # internal address` on the one destination the entry existed to
-            # permit.
-            if not internal_is_reachable(policy, host):
-                errors.append(
-                    f"[vm.network].internal: {host!r} is allowed by no rule "
-                    f"and not by `default`, so the entry excepts a "
-                    f"destination the guest is refused before the exception "
-                    f"is reached. Add a rule allowing it, or drop this entry")
 
     # `internal` is accepted under tls = "splice": the internal-destination
     # check is on the inspector's upstream leg, which a spliced connection
@@ -212,7 +128,7 @@ def validate_egress(net: dict) -> list[str]:
     # guest's data path — no host socket, so no uid to match on.
     if "bridge" in net:
         for key in ("egress", "allow", "tls", "tls_reason", "internal",
-                    "rule", "default", "credential"):
+                    "rule", "default", "default_reason", "credential"):
             if key in net:
                 errors.append(
                     f"[vm.network].{key} has no effect with .bridge set — a "
@@ -242,8 +158,11 @@ def validate_egress(net: dict) -> list[str]:
     # applied is a config that reports a confinement it does not have.
     # `credential` is not in the list: a block no rule names is refused
     # already, and a rule naming one is refused here.
-    if egress != "filtered":
-        for key in ("rule", "default", "tls", "tls_reason", "internal"):
+    if egress == "filtered":
+        errors.extend(default_reason_errors(net, "[vm.network]"))
+    else:
+        for key in ("rule", "default", "default_reason", "tls", "tls_reason",
+                    "internal"):
             if key in net:
                 errors.append(
                     f"[vm.network].{key} has no effect with .egress = "
@@ -284,22 +203,3 @@ def validate_egress(net: dict) -> list[str]:
                 f"entries by address.")
 
     return errors
-
-
-# Hostname patterns are matched by fnmatch against the host ALONE — the name the
-# inspector read out of a Host header or an SNI, which carries no scheme, no
-# path and no port. So a pattern carrying any of those never matches anything: a
-# silent hole in an allowlist, which is the failure worth catching at validate
-# time rather than at 3am.
-def _validate_proxy_host(pattern) -> list[str]:
-    """Validate one [[vm.network.internal]] `host` pattern. Returns error strings.
-
-    The VM half of validate_host_pattern: it exists to state the two sentences
-    the VM schema owns. `egress = "open"` is one of them, and it is a key only
-    this substrate has.
-    """
-    return validate_host_pattern(
-        pattern,
-        allow_key=".allow",
-        star_remedy=("which is the same as egress = 'open' but harder to "
-                     "notice — set egress = 'open' if that is meant"))
