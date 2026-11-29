@@ -44,7 +44,7 @@ FULL_STATUS = {
     "record_failures": 0, "bumped": 5,
     "ech": {"seen": 0, "alarm": 0},
     "policy_digest": "a" * 64,
-    "mint": {"mints": 4, "hits": 11, "denied_mints": 1, "denied_hits": 0,
+    "mint": {"mints": 4, "hits": 11, "blocked_mints": 1, "blocked_hits": 0,
              "throttled": 0, "failed": 0, "working_set": 4, "denials": 1},
 }
 

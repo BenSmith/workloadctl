@@ -180,7 +180,7 @@ class TestReasonResolution(unittest.TestCase):
     def test_an_ambiguous_substring_names_the_candidates(self):
         with self.assertRaises(EgressUsage) as caught:
             resolve_reason("server name")
-        self.assertIn("allowlisted", str(caught.exception))
+        self.assertIn("(named by a rule)", str(caught.exception))
 
     def test_an_unknown_reason_errors_rather_than_returning_empty(self):
         """The whole argument for the closed set.

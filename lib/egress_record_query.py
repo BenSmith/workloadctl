@@ -125,7 +125,7 @@ def resolve_reason(value: str) -> str:
     """One `--reason` value against the closed set, exact or unambiguous.
 
     The reasons are sentences (`host does not match the server name
-    (allowlisted)`), which nobody types, so a bare `choices=` would be a filter
+    (named by a rule)`), which nobody types, so a bare `choices=` would be a filter
     an operator cannot use. A unique case-insensitive substring resolves to the
     reason it names, and anything matching zero or more than one is an error
     listing the candidates — which is the property that matters. A filter value

@@ -106,8 +106,10 @@ def egress_drops_check(config, *, dropped=PROBE, quic=PROBE, backstop=PROBE,
                 f"systemctl restart {config.service_name}", False)
 
     refused = destinations(log_lines, uid)
-    msg = (f"the filter dropped {dropped[0]} packet(s) from uid {uid} since "
-           f"it was armed, {quic[0]} of them QUIC")
+    # The QUIC drop is ahead of the default deny, so the two count apart.
+    msg = (f"the filter dropped {dropped[0] + quic[0]} packet(s) from uid "
+           f"{uid} since it was armed: {dropped[0]} by the default deny, "
+           f"{quic[0]} QUIC")
     if refused:
         msg += "; refused: " + ", ".join(describe(d) for d in refused[:TOP])
     fixes = [remedy(config, d, host) for d in refused[:TOP]]

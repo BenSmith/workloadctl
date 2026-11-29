@@ -93,8 +93,8 @@ INSPECT_STATUS_PUBLISHED = frozenset({
     ("lists", "default"), ("lists", "rules"), ("lists", "credentials"),
     ("lists", "request_filters"), ("record_failures",), ("bumped",),
     ("ech", "seen"), ("ech", "alarm"),
-    ("mint", "mints"), ("mint", "hits"), ("mint", "denied_mints"),
-    ("mint", "denied_hits"), ("mint", "throttled"), ("mint", "failed"),
+    ("mint", "mints"), ("mint", "hits"), ("mint", "blocked_mints"),
+    ("mint", "blocked_hits"), ("mint", "throttled"), ("mint", "failed"),
     ("mint", "working_set"), ("mint", "denials"), ("mint", "ca", "sha256"),
     ("mint", "ca", "not_after")})
 
@@ -544,10 +544,22 @@ class TestTheInspectorStatusIsReadByPublishedKeys(unittest.TestCase):
         "per_credential": {"tok": 1},
         "lists": {"rules": [], "credentials": {"a.example": "tok"}},
         "record_failures": 1, "bumped": 1, "ech": {"seen": 1, "alarm": 1},
-        "mint": {"mints": 1, "hits": 1, "denied_mints": 1, "denied_hits": 1,
+        "mint": {"mints": 1, "hits": 1, "blocked_mints": 1, "blocked_hits": 1,
                  "throttled": 1, "failed": 1, "working_set": 1,
                  "denials": 1},
     }
+
+    def test_the_published_mint_keys_are_the_minters_own(self):
+        """INSPECT_STATUS_PUBLISHED is a copy of moatery's interface document,
+        which its RPM does not ship; the minter's snapshot is what the status
+        file's `mint` holds, so a key moatery renames fails here and not as a
+        figure that silently reads nothing."""
+        from moatery.egress_mint import Minter
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        snapshot = Minter("seam", state).snapshot()
+        copied = {k[1] for k in INSPECT_STATUS_PUBLISHED if k[0] == "mint"}
+        self.assertEqual(copied - set(snapshot), set())
 
     def test_every_path_read_is_a_published_key(self):
         import diagnose_inspect

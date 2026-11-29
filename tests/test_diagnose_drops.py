@@ -44,6 +44,13 @@ class TestDropsCheck(unittest.TestCase):
         self.assertFalse(warning)
         self.assertIn("0 packet(s) from uid 10001", msg)
 
+    def test_quic_is_counted_beside_the_default_deny_not_within_it(self):
+        """The QUIC drop ends the packet ahead of the default deny, so
+        wl_quic and wl_dropped count disjoint packets."""
+        _, _, msg, _, _ = check(container(), dropped=(3, 180), quic=(2, 120))
+        self.assertIn("dropped 5 packet(s) from uid 10001", msg)
+        self.assertIn("3 by the default deny, 2 QUIC", msg)
+
     def test_an_unarmed_element_fails_and_names_the_set(self):
         """The drops still happen, on the backstop, attributed to no one."""
         name, passed, msg, fix, _ = check(container(), dropped=None)
