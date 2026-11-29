@@ -988,16 +988,20 @@ the workload user.
 sudo workloadctl rules myvm                       # every rule, most specific first
 sudo workloadctl rules myvm api.example.com       # the rules for one name
 sudo workloadctl rules myvm api.example.com /v1/messages --method POST
+sudo workloadctl rules myvm api.example.com /v1/messages --override DELETE
 ```
 
 `rules` reads the document through moatery's own loader and asks it the
 inspector's questions, so it cannot disagree with the filter. With no name
 it lists every rule, most specific first, then `default`. Asked about a
 name, even one the file never mentions, it lists the rules whose host
-matches and the one rule that decides every request to it, where there is
-one. Given a path as well, it reports the decision on that request and the
-rule that made it (`--method` defaults to `GET`), which is the form for
-"why was this refused".
+matches, how a connection to it is decided (terminated, spliced, or closed
+after its ClientHello), its credential and whether it is an `internal`
+name. Given a path, a method or an override as well, it reports the
+decision on that request and the rule that made it, for each way the
+inspector reads it (`--method` defaults to `GET`, the path to `/`), which
+is the form for "why was this refused". `--override` asks about a request
+whose method-override header names another method.
 
 It says which document it read: the one the inspector was given at its last
 start, under `/run/workload-vm/_policy/<name>/`, or a rendering of the TOML for

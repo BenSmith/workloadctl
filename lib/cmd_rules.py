@@ -1,13 +1,12 @@
 """
 cmd_rules — what a workload's inspector policy document decides.
 
-Three forms, by how much of a request is named:
+Two forms, by whether a host is named:
 
   * `rules <workload>`: every rule, most specific first, then `default`.
-  * `rules <workload> <host>`: the rules whose host matches the name, and
-    the one rule that decides every request to it, where there is one.
-  * `rules <workload> <host> <path> [--method M]`: the decision for that
-    request, from `Policy.decide`, the listener's own.
+  * `rules <workload> <host> [<path>] [--method M] [--override M]`: what
+    moatery's `inspect_explain` reports of the name, and of one request to
+    it when a path, method or override is given.
 
 The document is read through moatery's loader, so a document the listener
 would refuse is refused here too.
@@ -33,12 +32,10 @@ from egress_policy import (
     inspect_policy_path,
     vm_uses_inspect,
 )
-from moatery.inspect_document import (
-    host_matches,
-    normalise_path,
-    normalize_hostname,
-)
+from moatery.inspect_document import normalize_hostname
+from moatery.inspect_explain import document as explain_document, report
 from moatery.inspect_policy import policy_from_document
+from rules_validate import HOST_NAME_RE
 
 
 def load_document(name: str, config) -> tuple:
@@ -95,16 +92,6 @@ def ranked(policy) -> list:
     return sorted(policy.rules, key=lambda r: r.rank, reverse=True)
 
 
-def rules_for_host(policy, host: str) -> list:
-    """The rules whose host matches one name, most specific first."""
-    return [r for r in ranked(policy) if host_matches(r.host, host)]
-
-
-def request_path(path: str) -> str:
-    """A path as `decide` takes it: normalised, without its query."""
-    return normalise_path(path).partition("?")[0]
-
-
 def _said(rule) -> str:
     """What a rule decides, in words."""
     out = rule.action
@@ -132,97 +119,64 @@ def _rule_json(rule) -> dict:
             "credential": rule.credential}
 
 
-def _source_line(origin: str, path, name: str) -> str:
+def _source_lines(origin: str, path, name: str) -> list:
     if origin == "disk":
-        return (f"document   {path}\n"
-                f"           written at the last listener start; "
-                f"`workloadctl drift` compares it against the TOML")
-    return (f"document   none on disk — {name} has not started this boot.\n"
-            f"           Rendered here from the TOML; this is what a start "
-            f"would write.")
-
-
-def _header(policy, origin, path, name) -> list:
-    return [f"  {_source_line(origin, path, name)}".replace("\n", "\n  "),
-            f"  tls        {policy.tls}"]
+        return [f"  document   {path}",
+                "             written at the last listener start; "
+                "`workloadctl drift` compares it against the TOML"]
+    return [f"  document   none on disk — {name} has not started this boot.",
+            "             Rendered here from the TOML; this is what a start "
+            "would write."]
 
 
 def render_all(policy, origin, path, name) -> list:
     """Every rule, most specific first, then `default`."""
     rules = ranked(policy)
     lines = [f"{name} — {len(rules)} rule{'' if len(rules) == 1 else 's'}, "
-             f"most specific first"] + _header(policy, origin, path, name) + [""]
+             f"most specific first"]
+    lines += _source_lines(origin, path, name)
+    lines += [f"  tls        {policy.tls}", ""]
     lines += [f"  {line}" for line in _rule_lines(rules)]
     lines.append(f"  default    {_said(policy.default)}")
     return lines
 
 
-def _credential_line(policy, host: str) -> list:
-    credential = dict(policy.credentials).get(host)
-    if credential is None:
-        return []
-    return [f"  broker     every allowed request goes through the credential "
-            f"broker,\n             keyed only where a rule naming {credential} "
-            f"decides it"]
+def render_host(policy, host, origin, path, name, request=None) -> list:
+    """Which document was read, then moatery's report on the name, and on
+    `request` (report's method, path and overrides) where one is asked."""
+    return ([name] + _source_lines(origin, path, name) + [""]
+            + report(policy, host, **(request or {})))
 
 
-def _internal_line(doc: dict, host: str) -> list:
-    names = {normalize_hostname(str(h)) for h in doc.get("internal_expected") or []}
-    if host not in names:
-        return []
-    return ["  internal   named by `internal` — excepts the inspector's upstream "
-            "leg from the\n             internal drop. It authorises nothing."]
-
-
-def render_host(policy, doc, host, origin, path, name) -> list:
-    """The rules for one name, and the one that decides it, if one does."""
-    rules = rules_for_host(policy, host)
-    sole = policy.sole(host)
-    lines = [host] + _header(policy, origin, path, name)
-    if sole is not None:
-        which = "default" if sole.default else sole.name
-        lines.append(f"  decided    every request, by {which}: {_said(sole)}")
-    else:
-        lines.append("  decided    request by request, by the most specific "
-                     "rule that matches it")
-    lines += _credential_line(policy, host) + _internal_line(doc, host)
-    lines.append("")
-    lines += [f"  {line}" for line in _rule_lines(rules)]
-    lines.append(f"  default    {_said(policy.default)}")
-    return lines
-
-
-def render_request(decision, method, host, req_path) -> list:
-    """One request's decision."""
-    lines = [f"{method} {host} {req_path}",
-             f"  decision   {decision.action}"
-             + (f" {decision.status}" if decision.status is not None else ""),
-             f"  rule       {decision.rule.name}"]
-    if decision.rule_split is not None:
-        lines.append(f"  also       {decision.rule_split.name} decides another "
-                     f"reading of it")
-    if decision.reason:
-        lines.append(f"  reason     {decision.reason}")
-    if decision.credential is not None:
-        if decision.keyed:
-            lines.append(f"  broker     sent through the credential broker, "
-                         f"keyed with {decision.credential}")
-        else:
-            lines.append("  broker     sent through the credential broker "
-                         "with no key: the deciding rule names no credential")
-    lines.append("  (for a request without method-override headers)")
-    return lines
+def _request_error(host, req_path, method, overrides):
+    """Why the name or request cannot be asked about, or None. Each is
+    written into one request head, so a line break would be a header."""
+    if not HOST_NAME_RE.match(host):
+        return (f"{host!r} is not a host name: rules is asked about one "
+                f"name, which the rules' patterns are matched against")
+    if req_path is not None and not req_path.startswith("/"):
+        return f"{req_path!r} is a request's path, which begins with /"
+    for what, value in (("path", req_path), ("--method", method),
+                        *(("--override", m) for m in overrides)):
+        if value is not None and any(c < " " or c == "\x7f" for c in value):
+            return f"{what} {value!r} carries a control character"
+    return None
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """`rules`'s arguments. Which form runs turns on how many are given."""
+    """`rules`'s arguments. Which form runs turns on whether HOST is given."""
     parser.add_argument("workload", help="Workload name")
     parser.add_argument("host", nargs="?", metavar="HOST",
                         help="A hostname to ask about. Omit to list every rule")
     parser.add_argument("path", nargs="?", metavar="PATH",
-                        help="A request path, for the decision on one request")
+                        help="A request path, for the decision on one request "
+                             "(default / with --method or --override)")
     parser.add_argument("--method",
-                        help="The request's method, with PATH (default GET)")
+                        help="The request's method (default GET)")
+    parser.add_argument("--override", action="append", default=[],
+                        metavar="METHOD",
+                        help="A method the request's method-override header "
+                             "names; repeatable")
     parser.add_argument("--json", action="store_true",
                         help="Print the report as a JSON object")
 
@@ -242,6 +196,22 @@ def cmd_rules(args, manager):
             "without a bridge.")
         return 1
 
+    host = getattr(args, "host", None)
+    req = getattr(args, "path", None)
+    method = getattr(args, "method", None)
+    overrides = tuple(getattr(args, "override", None) or ())
+    if not host and (method is not None or overrides):
+        cli_log.error("--method and --override ask about one request, so "
+                      "they need HOST")
+        return 1
+    if host:
+        host = normalize_hostname(host)
+        method = None if method is None else method.upper()
+        refused = _request_error(host, req, method, overrides)
+        if refused:
+            cli_log.error(refused)
+            return 1
+
     try:
         doc, origin, path = load_document(workload, config)
         policy = load_policy(doc, path)
@@ -249,53 +219,19 @@ def cmd_rules(args, manager):
         cli_log.error(str(exc))
         return 1
 
-    host = getattr(args, "host", None)
-    req = getattr(args, "path", None)
-    method = str(getattr(args, "method", None) or "GET").upper()
-    if host:
-        host = normalize_hostname(host)
-    if req is None and getattr(args, "method", None) is not None:
-        cli_log.error("--method asks about one request, so it needs PATH")
-        return 1
-    decision = None
-    if req is not None:
-        try:
-            req = request_path(req)
-        except ValueError as exc:
-            cli_log.error(f"{req!r} is not a request path the listener "
-                          f"reads: {exc}")
-            return 1
-        decision = policy.decide(method, host, req)
-
+    request = {"method": method, "path": req, "overrides": overrides}
     if json_mode:
         payload = {"workload": workload, "origin": origin, "path": path,
                    "tls": policy.tls, "default": _rule_json(policy.default)}
         if host:
-            sole = policy.sole(host)
-            payload["host"] = host
-            payload["rules"] = [_rule_json(r) for r in rules_for_host(policy, host)]
-            payload["sole"] = None if sole is None else _rule_json(sole)
-            payload["credential"] = dict(policy.credentials).get(host)
+            payload["explain"] = explain_document(policy, host, **request)
         else:
             payload["rules"] = [_rule_json(r) for r in ranked(policy)]
-        if decision is not None:
-            payload["request"] = {
-                "method": method, "path": req,
-                "action": decision.action, "status": decision.status,
-                "rule": _rule_json(decision.rule),
-                "rule_split": (None if decision.rule_split is None
-                               else _rule_json(decision.rule_split)),
-                "reason": decision.reason,
-                "credential": decision.credential,
-                "keyed": decision.keyed,
-            }
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
 
-    if decision is not None:
-        lines = render_request(decision, method, host, req)
-    elif host:
-        lines = render_host(policy, doc, host, origin, path, workload)
+    if host:
+        lines = render_host(policy, host, origin, path, workload, request)
     else:
         lines = render_all(policy, origin, path, workload)
     print("\n".join(lines))

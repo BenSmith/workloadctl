@@ -383,31 +383,59 @@ def rules_checks():
            # "config" because there is no /run file to prefer.
            next((line.strip() for line in out.splitlines()
                  if "document" in line), out[:120]))
-    decided = next((ln.strip() for ln in out.splitlines()
-                    if ln.strip().startswith("decided")), out[:120])
-    record("a host one rule decides names that rule and its action",
-           "every request, by" in decided and decided.endswith("allow"),
-           decided)
 
-    p = cli("rules", NAME, GOVERNED)
-    out = p.stdout
+    # The host form is moatery's report, whose wording moatery does not
+    # promise; its --json object is promised, so the rows read that.
+    def explain(*args):
+        p = cli("rules", NAME, *args, "--json")
+        try:
+            return json.loads(p.stdout).get("explain") or {}
+        except ValueError:
+            return {"unreadable": f"rc={p.returncode} {p.stderr.strip()[:100]}"}
+
+    def rule_names(e):
+        return [r.get("name") for r in e.get("rules") or []]
+
+    e = explain(ALLOWED)
+    tls = e.get("tls") or {}
+    record("a host one rule decides names that rule as deciding it",
+           tls.get("by") == f"* {ALLOWED} *" and (e.get("rules") or [{}])[0]
+           .get("action") == "allow", f"tls={tls} rules={rule_names(e)}"[:200])
+
+    e = explain(GOVERNED)
     record("a host two rules divide is decided request by request",
-           "request by request" in out,
-           next((ln.strip() for ln in out.splitlines()
-                 if ln.strip().startswith("decided")), out[:120]))
-    rows = [ln.split() for ln in out.splitlines()
-            if GOVERNED in ln.split()[1:2]]
-    wrote = {(r[0], r[2]) for r in rows} >= {("GET", "/v1/*"),
-                                            ("POST", "/v2/*")}
-    record("BOTH rules are printed, as the TOML wrote them",
-           wrote, "; ".join(" ".join(r) for r in rows)[:200])
+           "tls" in e and (e.get("tls") or {}).get("by") is None,
+           f"tls={e.get('tls')}")
+    wrote = {(r.get("method"), r.get("path")) for r in e.get("rules") or []
+             if r.get("host") == GOVERNED}
+    record("BOTH rules are reported, as the TOML wrote them",
+           wrote == {("GET", "/v1/*"), ("POST", "/v2/*")}, str(sorted(wrote)))
 
-    p = cli("rules", NAME, UNLISTED)
-    out = p.stdout
-    decided = next((ln.strip() for ln in out.splitlines()
-                    if ln.strip().startswith("decided")), out[:120])
+    e = explain(UNLISTED)
     record("a host no rule names is decided by default, a block",
-           "by default: block" in decided, decided)
+           rule_names(e) == ["default"]
+           and (e.get("tls") or {}).get("by") == "default"
+           and e.get("listed") is False,
+           f"rules={rule_names(e)} tls={e.get('tls')} listed={e.get('listed')}")
+
+    # The two requests drive_traffic sent to GOVERNED: one a rule allows,
+    # which reached the dial, and one only default decides, refused 403.
+    for path, want in (("/v1/ping", ("allow", f"GET {GOVERNED} /v1/*")),
+                       ("/v9/ping", ("block", "default"))):
+        d = (explain(GOVERNED, path).get("request") or {}).get("decision") or {}
+        record(f"a request for {path} is decided as the inspector decided "
+               "the guest's", (d.get("action"), d.get("rule")) == want,
+               f"decision={d}"[:200])
+
+    # An override the GET rule does not cover: the inspector blocks a
+    # request whose readings are decided differently.
+    r = explain(GOVERNED, "/v1/ping", "--override", "DELETE").get("request") or {}
+    read = {x.get("method") for x in r.get("readings") or []}
+    record("--override reaches the inspector's parser as a header",
+           r.get("overrides") == ["DELETE"] and {"GET", "DELETE"} <= read
+           and (r.get("decision") or {}).get("action") == "block",
+           f"overrides={r.get('overrides')} readings={sorted(read)} "
+           f"decision={(r.get('decision') or {}).get('action')}")
 
     p = cli("rules", NAME)
     out = p.stdout

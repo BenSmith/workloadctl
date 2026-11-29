@@ -61,6 +61,7 @@ PUBLISHED = {
         "TLS_MODES", "host_matches", "hostname_control_character",
         "hostname_match", "inspect_policy_digest", "matching_rules",
         "normalise_path", "normalize_hostname"},
+    "moatery.inspect_explain": {"document", "report"},
     "moatery.inspect_policy": {"Policy", "policy_from_document"},
     "moatery.request_filter": {
         "REQUEST_FILTERS_DIGEST_KEY", "load_request_filters"},

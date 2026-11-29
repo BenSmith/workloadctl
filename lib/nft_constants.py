@@ -3,8 +3,9 @@
 are spelled through.
 
 Every one of these is a name two programs must spell identically -- the helper
-that arms a set and the reporting code that reads it back, or the skeleton and
-`cmd_rules`. A disagreement matches nothing, and a set that never matches looks
+that arms a set and the reporting code that reads it back, or the skeleton
+`gen_egress` writes and the helper that fills it. A disagreement matches
+nothing, and a set that never matches looks
 exactly like a set nothing dialled: no error, no counter, no symptom. That is
 the whole reason this file exists rather than a literal at each site.
 

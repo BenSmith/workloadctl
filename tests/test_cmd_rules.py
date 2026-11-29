@@ -1,9 +1,10 @@
 """The `rules` report.
 
-It reads the document through moatery's loader and answers from `Policy`, so
-what is NOT tested here is ranking or deciding; moatery owns those. What is
-tested is that the report asks the questions the listener asks, and says
-which document it asked them of.
+It reads the document through moatery's loader, lists the rules from `Policy`,
+and hands a host to moatery's `inspect_explain`, so what is NOT tested here is
+ranking, deciding, or the explainer's wording; moatery owns those. What is
+tested is that the report asks moatery about what was asked, and says which
+document it asked of.
 """
 
 import io
@@ -15,6 +16,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 import cmd_rules
+from moatery.inspect_explain import document as explain_document, report
 
 
 def rule(method, host, path, action="allow", **extra):
@@ -55,68 +57,23 @@ class TheListOfRulesTest(unittest.TestCase):
 
 
 class OneHostTest(unittest.TestCase):
+    """The host form is moatery's report, under the line saying which
+    document it read."""
 
-    def test_only_the_rules_matching_the_name(self):
-        hosts = [r.host for r in cmd_rules.rules_for_host(policy(), "api.example.com")]
-        self.assertEqual(hosts, ["api.example.com", "*.example.com"])
+    def test_the_report_follows_the_document_line(self):
+        lines = cmd_rules.render_host(policy(), "api.example.com", "disk",
+                                      "/p/x.json", "wl")
+        tail = report(policy(), "api.example.com")
+        self.assertEqual(lines[-len(tail):], tail)
+        self.assertIn("/p/x.json", "\n".join(lines[:-len(tail)]))
 
-    def test_a_whole_host_splice_decides_every_request(self):
-        text = "\n".join(cmd_rules.render_host(
-            policy(), KEYED, "sum.golang.org", "disk", "/p", "wl"))
-        self.assertIn("every request, by * sum.golang.org *: splice", text)
-
-    def test_a_host_with_several_rules_is_decided_request_by_request(self):
-        text = "\n".join(cmd_rules.render_host(
-            policy(), KEYED, "api.example.com", "disk", "/p", "wl"))
-        self.assertIn("request by request", text)
-
-    def test_a_name_no_rule_matches_is_decided_by_default(self):
-        text = "\n".join(cmd_rules.render_host(
-            policy(), KEYED, "elsewhere.test", "disk", "/p", "wl"))
-        self.assertIn("every request, by default: block 403", text)
-
-    def test_a_brokered_host_says_only_its_keyed_rules_key(self):
-        text = "\n".join(cmd_rules.render_host(
-            policy(), KEYED, "api.example.com", "disk", "/p", "wl"))
-        self.assertIn("credential broker", text)
-        self.assertIn("keyed only where a rule naming broker-wl-tok", text)
-
-    def test_an_internal_name_is_said_to_authorise_nothing(self):
-        d = doc(rule("*", "git.example.com", "*"), internal=["git.example.com"])
-        text = "\n".join(cmd_rules.render_host(
-            policy(d), d, "git.example.com", "disk", "/p", "wl"))
-        self.assertIn("authorises nothing", text)
-
-
-class OneRequestTest(unittest.TestCase):
-
-    def _lines(self, method, host, path):
-        p = cmd_rules.request_path(path)
-        return "\n".join(cmd_rules.render_request(
-            policy().decide(method, host, p), method, host, p))
-
-    def test_a_keyed_rule_keys_the_request(self):
-        text = self._lines("POST", "api.example.com", "/v1/messages")
-        self.assertIn("rule       POST api.example.com /v1/*", text)
-        self.assertIn("keyed with broker-wl-tok", text)
-
-    def test_a_request_no_keyed_rule_decides_goes_through_unkeyed(self):
-        text = self._lines("GET", "api.example.com", "/v1/messages")
-        self.assertIn("rule       * *.example.com *", text)
-        self.assertIn("with no key", text)
-
-    def test_readings_decided_differently_are_blocked_and_both_named(self):
-        text = self._lines("POST", "api.example.com", "/v1%2fx")
-        self.assertIn("decision   block", text)
-        self.assertIn("readings decided differently", text)
-        self.assertIn("also       POST api.example.com /v1/*", text)
-
-    def test_the_query_is_not_part_of_the_path_decided(self):
-        self.assertEqual(cmd_rules.request_path("/v1/a?b=c"), "/v1/a")
-
-    def test_the_answer_says_it_assumes_no_override_headers(self):
-        self.assertIn("method-override",
-                      self._lines("GET", "api.example.com", "/"))
+    def test_the_request_asked_is_the_request_reported(self):
+        asked = {"method": "POST", "path": "/v1/m", "overrides": ("DELETE",)}
+        lines = cmd_rules.render_host(policy(), "api.example.com", "disk",
+                                      "/p/x.json", "wl", asked)
+        tail = report(policy(), "api.example.com", **asked)
+        self.assertEqual(lines[-len(tail):], tail)
+        self.assertNotEqual(tail, report(policy(), "api.example.com"))
 
 
 class TheListenersLoaderTest(unittest.TestCase):
@@ -197,7 +154,7 @@ class DocumentSourceTest(unittest.TestCase):
 
     def test_the_disk_case_points_at_drift_for_the_other_question(self):
         text = "\n".join(cmd_rules.render_host(
-            policy(), KEYED, "a.example.com", "disk", "/p/x.json", "myvm"))
+            policy(), "a.example.com", "disk", "/p/x.json", "myvm"))
         self.assertIn("/p/x.json", text)
         self.assertIn("drift", text)
 
@@ -213,7 +170,7 @@ class CommandTest(unittest.TestCase):
 
     def _args(self, **kw):
         fields = {"workload": "wl", "host": None, "path": None,
-                  "method": None, "json": False}
+                  "method": None, "override": [], "json": False}
         fields.update(kw)
         return mock.Mock(**fields)
 
@@ -242,23 +199,57 @@ class CommandTest(unittest.TestCase):
     def test_each_form_runs_on_what_is_given(self):
         _, every = self._run(self._args())
         _, one = self._run(self._args(host="API.example.com"))
-        _, req = self._run(self._args(host="api.example.com",
-                                      path="/v1/m", method="post"))
         self.assertIn("most specific first", every)
-        self.assertIn("request by request", one)
-        self.assertIn("keyed with broker-wl-tok", req)
+        self.assertTrue(one.startswith("wl\n"))
+        self.assertIn("\napi.example.com\n", one)
 
-    def test_a_method_without_a_path_is_refused(self):
-        """The host view is not per-method, so answering it would read as
-        the decision for that method."""
-        code, out = self._run(self._args(host="api.example.com",
-                                         method="DELETE"))
-        self.assertEqual(code, 1)
-        self.assertEqual(out, "")
+    def _explain(self, **kw):
+        code, out = self._run(self._args(json=True, **kw))
+        self.assertEqual(code, 0)
+        return json.loads(out)["explain"]
 
-    def test_a_path_the_listener_cannot_read_exits_nonzero(self):
-        code, _ = self._run(self._args(host="api.example.com", path="/a#b"))
-        self.assertEqual(code, 1)
+    def test_the_request_flags_reach_the_explainer(self):
+        request = self._explain(host="api.example.com", path="/v1/m",
+                                method="post", override=["DELETE"])["request"]
+        self.assertEqual((request["method"], request["path"],
+                          request["overrides"]), ("POST", "/v1/m", ["DELETE"]))
+
+    def test_the_text_form_reports_the_request_asked(self):
+        _, out = self._run(self._args(host="api.example.com", path="/v1/m",
+                                      override=["DELETE"]))
+        pol = cmd_rules.load_policy(
+            cmd_rules.vm_inspect_policy("wl", self.NET), None)
+        self.assertTrue(out.endswith("\n".join(report(
+            pol, "api.example.com", path="/v1/m",
+            overrides=("DELETE",))) + "\n"))
+
+    def test_a_method_alone_asks_about_a_request(self):
+        request = self._explain(host="api.example.com",
+                                method="DELETE")["request"]
+        self.assertEqual(request["method"], "DELETE")
+
+    def test_a_request_flag_without_a_host_is_refused(self):
+        for flags in ({"method": "POST"}, {"override": ["DELETE"]}):
+            with self.subTest(flags=flags):
+                code, out = self._run(self._args(**flags))
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+
+    def test_what_cannot_be_one_request_head_is_refused(self):
+        """Each is written into a request head the inspector's parser reads,
+        where a line break is a header the operator did not ask about."""
+        for kw in ({"host": "*.example.com"}, {"host": "a.example.com\r\nX: y"},
+                   {"host": "a.example.com", "path": "v1/m"},
+                   {"host": "a.example.com", "path": "/v1\r\nX: y"},
+                   {"host": "a.example.com", "override": ["GET\r\nX: y"]}):
+            with self.subTest(kw=kw):
+                code, out = self._run(self._args(**kw))
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+
+    def test_a_path_the_listener_cannot_read_is_reported_refused(self):
+        request = self._explain(host="api.example.com", path="/a#b")["request"]
+        self.assertIsNotNone(request["refused"])
 
     def test_a_container_renders_through_the_CONTAINER_renderer(self):
         """A container whose rules need nothing decrypted is "splice" by the
@@ -280,21 +271,15 @@ class CommandTest(unittest.TestCase):
                          ["api.example.com", "*.example.com"])
         self.assertEqual(payload["default"]["action"], "block")
 
-    def test_json_for_a_host_carries_its_rules_and_credential(self):
+    def test_json_for_a_host_is_the_explainers_document(self):
         _, out = self._run(self._args(host="api.example.com", json=True))
         payload = json.loads(out)
-        self.assertEqual(payload["credential"], "broker-wl-tok")
-        self.assertIsNone(payload["sole"])
-        self.assertEqual(len(payload["rules"]), 2)
-
-    def test_json_for_a_request_carries_the_decision(self):
-        _, out = self._run(self._args(host="api.example.com", path="/v1/m?q=1",
-                                      method="POST", json=True))
-        request = json.loads(out)["request"]
-        self.assertEqual(request["path"], "/v1/m")
-        self.assertEqual(request["action"], "allow")
-        self.assertTrue(request["keyed"])
-        self.assertEqual(request["rule"]["name"], "POST api.example.com /v1/*")
+        self.assertEqual(payload["origin"], "config")
+        self.assertEqual(payload["explain"], explain_document(
+            cmd_rules.load_policy(cmd_rules.vm_inspect_policy("wl", self.NET),
+                                  None), "api.example.com"))
+        self.assertEqual(payload["explain"]["credential"]["id"],
+                         "broker-wl-tok")
 
 
 if __name__ == "__main__":

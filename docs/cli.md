@@ -1126,32 +1126,34 @@ filter](manual/06-networking.md#reading-a-filter) explains them.
 Report what a filtered workload's egress rules decide.
 
 ```
-sudo workloadctl rules [--json] <workload> [HOST [PATH [--method METHOD]]]
+sudo workloadctl rules [--json] <workload> [HOST [PATH] [--method METHOD] [--override METHOD]...]
 ```
 
 | Argument | Description |
 |---|---|
 | `HOST` | A host name to ask about. Omit it to list every rule |
-| `PATH` | A request path on `HOST`, for the decision on one request |
-| `--method METHOD` | The request's method, with `PATH` (default: `GET`) |
+| `PATH` | A request path on `HOST`, for the decision on one request (default: `/` with `--method` or `--override`) |
+| `--method METHOD` | The request's method (default: `GET`) |
+| `--override METHOD` | A method the request's method-override header names; repeatable |
 | `--json` | Print the report as JSON |
 
-`rules` reads the policy through moatery's own loader and asks it the
-inspector's questions, so its answer is what the filter does. With no host
-it lists every rule, most specific first, then `default`. Asked about a
-host, even one the policy never mentions, it lists the rules whose host
-matches and the rule that decides every request to it, where one does.
-With a path it reports the decision on that request: the action, the
-status, the deciding rule, and whether the broker attaches a key.
+`rules` reads the policy through moatery's own loader, so its answer is what
+the filter does. With no host it lists every rule, most specific first, then
+`default`. Asked about a host, even one the policy never mentions, it prints
+moatery's report on the name: the rules whose host matches it, how its TLS
+is decided, its credential and whether it is an `internal` name. With a
+path, a method or an override it also reports the decision on that request,
+reading by reading, as the inspector parses it.
 
 It reads the policy the inspector was given at its last start,
 `/run/workload-vm/_policy/<name>/inspect.json`, or for a workload not
 started this boot renders one from the TOML, and says which. Whether the
 running inspector holds that policy is `diagnose`'s question. `--json`
-prints `workload`, `origin` (`disk` or `config`), `path`, `tls`,
-`default` and `rules`; with a host, `host`, `sole` and `credential`; and with
-a path, `request`. `rules` exits 1 for a workload with no inspected egress or a
-policy it cannot read.
+prints `workload`, `origin` (`disk` or `config`), `path`, `tls` and
+`default`; with no host, `rules`; with a host, `explain`, the object
+[moatery's `inspect_explain.document`](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)
+returns. `rules` exits 1 for a workload with no inspected egress, a policy it
+cannot read, or a host or request that cannot be one request head.
 
 [↑ top](#workloadctl-command-reference)
 
