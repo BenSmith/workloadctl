@@ -109,6 +109,20 @@ class _Substrate:
             dict(rule=[rule(host="*", action="splice", reason="no CA")]),
             'splices host "*", every destination')
 
+    def test_a_wildcard_block_under_an_allowing_default_names_its_apex(self):
+        # `*.d` never matches `d`: the apex would be allowed.
+        self.assertRefused(
+            dict(rule=[rule(host="*.tracker.example", action="block")],
+                 default={"action": "allow"}),
+            "but not tracker.example itself")
+        self.assertClean(
+            rule=[rule(host="*.tracker.example", action="block"),
+                  rule(host="tracker.example", action="block")],
+            default={"action": "allow"})
+        self.assertClean(
+            rule=[rule(host="*.tracker.example", action="block"),
+                  rule(host="pypi.org")])
+
     def test_an_empty_reason_is_refused(self):
         self.assertRefused(dict(rule=[rule(reason=" ")]),
                            "reason ' ' is not a sentence")

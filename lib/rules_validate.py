@@ -101,7 +101,25 @@ def validate_rules(net: dict, *, scalar: str, tls: str, credentials=(),
         policy = policy_from_document(doc)
     except ValueError as exc:
         return None, errors + [_refusal(str(exc), scalar, table)]
-    return policy, errors
+    return policy, errors + _apex_left_open(policy, table, scalar)
+
+
+def _apex_left_open(policy, table: str, scalar: str) -> list[str]:
+    """`*.d` never matches `d`, so under a `default` that allows, a block
+    of `*.d` alone leaves `d` itself open."""
+    if policy.default.action == "block":
+        return []
+    errors = []
+    for r in policy.rules:
+        apex = r.host[2:]
+        if (r.action == "block" and r.host.startswith("*.")
+                and not any(host_matches(o.host, apex)
+                            for o in policy.rules)):
+            errors.append(
+                f"{table} {r.method} {r.host} {r.path} blocks the names "
+                f"under {apex} but not {apex} itself, which {scalar}.default "
+                f"allows; add a rule for host {apex!r}")
+    return errors
 
 
 def _named(item, i):

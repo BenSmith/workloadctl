@@ -11,6 +11,12 @@ on:
   push:
     branches: [main]
 
+# The step that installs moatery changes the runner's one rpmdb, which every
+# run reads through the suite and the RPM build: one run at a time.
+concurrency:
+  group: workloadctl-test-moatery-rpmdb
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: native

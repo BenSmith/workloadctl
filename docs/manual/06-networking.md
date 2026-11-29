@@ -252,7 +252,8 @@ A host is a name, `*.` and a name, or `*` alone. `*.example.com` matches
 every name under `example.com` at any depth, but not `example.com` itself,
 so write a rule for the apex as well when you want both. An apex the
 pattern missed is decided by `default`, so under a block default it gets
-the same 403 as a host no rule names. Any other wildcard is an error, and
+the same 403 as a host no rule names; under an allow default, `validate`
+refuses a block of `*.d` with no rule for `d`. Any other wildcard is an error, and
 so is a scheme, a port or a path in a host. Names are matched without
 regard to case.
 
