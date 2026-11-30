@@ -24,12 +24,19 @@ import cmd_images
 import cmd_info
 import cmd_inspect
 import cmd_stats
+from podman import PodmanError
 from substrate_vm import VMSubstrate
 from workloadctl_core import WorkloadConfig
 
 
 def _ok(stdout='', returncode=0):
     return CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr='')
+
+
+def _no_runtime_dir():
+    return PodmanError(125, "Failed to obtain podman configuration: lstat "
+                       "/run/user/10004: no such file or directory\n",
+                       ["inspect", "--type=image"])
 
 
 def _args(**kw):
@@ -428,6 +435,29 @@ class TestCmdImages(unittest.TestCase):
             self.assertNotIn('test-vm', workloads)
             self.assertIn('test-pod', workloads)
             self.assertEqual(data['total'], 3)  # test-wl + api + db
+
+    def test_images_json_warns_and_goes_on_past_an_unreadable_store(self):
+        """A disabled workload's user has no runtime dir, so podman fails for
+        it; the listing names that workload on stderr and still lists the rest."""
+        with _MultiWorkloadDir({'test-wl': MINIMAL_TOML, 'test-pod': POD_TOML}):
+            from workloadctl_core import WorkloadManager
+            manager = WorkloadManager()
+            manager.user_exists = MagicMock(return_value=True)
+            readable = MagicMock()
+            readable.image_info.return_value = {'Size': 1, 'Created': None}
+            unreadable = MagicMock()
+            unreadable.image_info.side_effect = _no_runtime_dir()
+            manager.podman = MagicMock(
+                side_effect=lambda c: unreadable if c.name == 'test-wl' else readable)
+            buf = io.StringIO()
+            with patch.object(cmd_images, 'warn') as warn, patch('sys.stdout', buf):
+                cmd_images.cmd_images(_args(json=True, workload=None,
+                                              subcommand='list'), manager)
+            data = json.loads(buf.getvalue())
+            self.assertEqual({i['workload'] for i in data['images']}, {'test-pod'})
+            warn.assert_called_once()
+            self.assertIn('test-wl', warn.call_args.args[0])
+            self.assertIn('/run/user/10004', warn.call_args.args[0])
 
     def test_images_human_no_images_found(self):
         with _MultiWorkloadDir({}):
@@ -1118,6 +1148,20 @@ class TestCmdInfoMore(unittest.TestCase):
                 cmd_info.cmd_info(_args(json=True, workload='test-pod'), manager)
             data = json.loads(buf.getvalue())
             self.assertIsNone(data['containers'][0]['image_id'])
+
+    def test_info_single_json_unreadable_store_gives_null_image_id(self):
+        """A disabled workload's user has no runtime dir, so podman fails for
+        it; info still reports the workload, with no image id."""
+        with _WorkloadDir(MINIMAL_TOML):
+            manager = MagicMock()
+            manager.user_exists.return_value = True
+            manager.get_image_id.side_effect = _no_runtime_dir()
+            buf = io.StringIO()
+            with patch('subprocess.run', side_effect=self._base_run()), patch('sys.stdout', buf):
+                cmd_info.cmd_info(_args(json=True, workload='test-wl'), manager)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data['container']['image'], 'example.com/test:latest')
+            self.assertIsNone(data['container']['image_id'])
 
     def test_info_single_human_full_user_details_and_ports(self):
         toml = """\

@@ -811,7 +811,9 @@ sudo workloadctl images prune
 `list`, the default, shows each container workload's image per container,
 with its size and when it was pulled; VMs have no images. `--json`, for
 `list` only, prints `{"images": [...], "total": N}`, each entry with
-`workload`, `container`, `image`, `size_bytes` and `created`.
+`workload`, `container`, `image`, `size_bytes` and `created`. A workload
+whose image store podman cannot open is left out and named on stderr; a
+disabled workload's is one, since its user has no runtime directory.
 
 `prune` removes every image no tag refers to from every workload user's
 store. Rollback images and pet snapshots are tagged, so it keeps them.

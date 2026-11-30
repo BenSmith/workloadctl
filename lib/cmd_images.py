@@ -7,8 +7,9 @@ import json
 import pwd
 from typing import Any
 
+from cli_log import warn
 from workload_lib import USERNAME_PREFIX
-from podman import Podman
+from podman import Podman, PodmanError
 from workloadctl_core import (
     WorkloadManager,
     created_unix,
@@ -70,17 +71,21 @@ def cmd_images(args, manager: WorkloadManager):
             # Iterate every container's image so multi-container (pod/bridge)
             # workloads list each image instead of crashing on the absent
             # top-level [container] block.
-            for cname, image, _pull in config.container_specs():
-                info = podman.image_info(image)
-                if info:
-                    size_bytes = info.get("Size") or 0
-                    images_data.append({
-                        "workload": config.name,
-                        "container": cname,
-                        "image": image,
-                        "size_bytes": size_bytes,
-                        "created": created_unix(info.get("Created"))
-                    })
+            # A disabled workload's user has no runtime dir, so podman fails.
+            try:
+                for cname, image, _pull in config.container_specs():
+                    info = podman.image_info(image)
+                    if info:
+                        size_bytes = info.get("Size") or 0
+                        images_data.append({
+                            "workload": config.name,
+                            "container": cname,
+                            "image": image,
+                            "size_bytes": size_bytes,
+                            "created": created_unix(info.get("Created"))
+                        })
+            except PodmanError as e:
+                warn(f"{config.name}: cannot read its images: {e.stderr.strip()}")
 
         if args.json:
             print(json.dumps({"images": images_data, "total": len(images_data)}, indent=2))

@@ -13,6 +13,7 @@ import subprocess
 from typing import Any
 
 from config_parser import SOCKET_DIR
+from podman import PodmanError
 from qmp import QMPClient
 from service_runtime import parse_active_since, systemctl_show
 from substrate import get_substrate
@@ -299,7 +300,11 @@ def cmd_info(args, manager: WorkloadManager):
             })
         image_id = None
     else:
-        image_id = manager.get_image_id(config) if user_exists else None
+        # A disabled workload's user has no runtime dir, so podman fails.
+        try:
+            image_id = manager.get_image_id(config) if user_exists else None
+        except PodmanError:
+            image_id = None
         per_container = None
 
     # User
