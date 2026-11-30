@@ -146,9 +146,8 @@ saved first ([Pet snapshots](#pet-snapshots)), and then the container is
 replaced. A VM gets a new cloud-init seed rendered from the current TOML and
 is power-cycled, and its disks are kept.
 
-`recreate` does not validate the file. If the generator rejects the TOML, it
-leaves the old units in place, and `recreate` restarts the workload on them
-and reports success. Run `validate` before `recreate`.
+`recreate` validates the file first. If validation fails, it changes
+nothing and exits 1, and the workload keeps running on its old units.
 
 `workloadctl edit` validates when you save and offers to apply the change. If
 the new file is invalid it asks whether to put the old one back; the default

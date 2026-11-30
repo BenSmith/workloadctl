@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 import imagebuild
-from cli_log import emit_result, error, info
+from cli_log import emit_result, error, info, is_quiet
 from cmd_validate import validate_single
 from workload_lib import workload_config_path
 from workloadctl_core import WorkloadConfig, WorkloadManager, require_root
@@ -112,7 +112,14 @@ def cmd_recreate(args, manager: WorkloadManager):
 
     # The generator skips an invalid workload and exits 0, leaving its old
     # units in /run; restarting those would apply none of the new config.
-    if not validate_single(config, manager)["passed"]:
+    # Under --json stdout holds the result object alone, and under --quiet
+    # the report is progress; either way a failing check still reaches stderr.
+    validation = validate_single(config, manager, json_mode=is_quiet())
+    if not validation["passed"]:
+        if is_quiet():
+            for check in validation["checks"]:
+                if check["severity"] == "error":
+                    error(f"✗ {check['message']}")
         error(f"Error: '{args.workload}' failed validation; nothing was "
               f"recreated and the running workload is unchanged.")
         sys.exit(1)

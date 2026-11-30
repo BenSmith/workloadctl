@@ -732,6 +732,7 @@ import json
 from contextlib import redirect_stdout, redirect_stderr
 from types import SimpleNamespace
 
+import cli_log
 import cmd_cleanup
 import cmd_disable
 import cmd_enable
@@ -2388,6 +2389,41 @@ class TestCmdRecreate(unittest.TestCase):
                 sub.reprovision.assert_not_called()
                 cmds = [c.args[0] for c in run_mock.call_args_list]
                 self.assertFalse(any("workload-generate" in c[0] for c in cmds))
+
+    def test_recreate_json_stdout_is_the_result_object_alone(self):
+        """Under --json a caller parses stdout as one document, so the
+        validation report run before the recreate must not print there."""
+        cli_log.configure(json_mode=True, command="recreate")
+        self.addCleanup(cli_log.reset)
+        with _cfg(_CONTAINER_TOML, 'test-wl'):
+            with _RootBypass():
+                with patch.object(cmd_lifecycle.subprocess, 'run',
+                                  return_value=MagicMock(returncode=0)):
+                    with patch.object(cmd_lifecycle, 'get_substrate', return_value=MagicMock()):
+                        with patch.object(cmd_lifecycle, 'transfer_image'):
+                            buf = io.StringIO()
+                            with redirect_stdout(buf):
+                                cmd_lifecycle.cmd_recreate(_ns(workload="test-wl"), MagicMock())
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(doc["workloads"][0]["result"], "recreated")
+
+    def test_recreate_json_refusal_names_the_failing_check_on_stderr(self):
+        """With the report kept off stdout, the reason a TOML was refused
+        must still reach the caller, on stderr."""
+        cli_log.configure(json_mode=True, command="recreate")
+        self.addCleanup(cli_log.reset)
+        toml = _CONTAINER_TOML.replace(
+            'name = "test-wl"\n', 'name = "test-wl"\nlifecycle = "bogus"\n')
+        with _cfg(toml, 'test-wl'):
+            with _RootBypass():
+                with patch.object(cmd_lifecycle, 'get_substrate', return_value=MagicMock()):
+                    out, err = io.StringIO(), io.StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        with self.assertRaises(SystemExit):
+                            cmd_lifecycle.cmd_recreate(_ns(workload="test-wl"), MagicMock())
+        self.assertNotIn("Validating", out.getvalue())
+        self.assertIn("lifecycle", err.getvalue())
+        self.assertIn("nothing was recreated", err.getvalue())
 
     def test_recreate_regenerates_and_calls_substrate(self):
         with _cfg(_CONTAINER_TOML, 'test-wl'):

@@ -525,9 +525,10 @@ built on the host into its store, and restarts it:
 - a VM's setup unit renders a new cloud-init seed from the TOML and the VM
   is power-cycled onto it; its disks are kept.
 
-`recreate` does not validate the TOML first: when the generator rejects
-it, the old units stay and the workload restarts on them. Run `validate`
-before it. `systemctl daemon-reload` is not a substitute, because it does
+`recreate` validates the TOML first. If validation fails, it exits 1 and
+changes nothing, and the running workload stays on its old units. Under
+`--json` or `--quiet` the report is not printed, but each failing check is,
+on stderr. `systemctl daemon-reload` is not a substitute, because it does
 not regenerate a workload's units. See [Applying a
 change](manual/09-operating.md#applying-a-change).
 

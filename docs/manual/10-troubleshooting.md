@@ -265,9 +265,8 @@ sudo workloadctl validate <name>
 sudo workloadctl recreate <name>
 ```
 
-`recreate` does not validate the file. When the generator rejects the TOML,
-the old units stay, and `recreate` restarts the workload on them and
-reports success. `edit`'s own apply prompt regenerates the units and
+`recreate` validates the file first, and refuses one that fails without
+changing anything. `edit`'s own apply prompt regenerates the units and
 restarts the workload but skips the rest of what `recreate` does; see
 [Applying a change](09-operating.md#applying-a-change).
 
