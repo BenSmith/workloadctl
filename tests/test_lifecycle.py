@@ -2584,6 +2584,23 @@ class TestCmdCleanup(unittest.TestCase):
             self.assertEqual(data["orphan_users"], ["_wl-orphan"])
             self.assertEqual(data["removed_users"], [])
 
+    def test_a_dir_no_workload_could_own_is_not_an_orphan(self):
+        """The workloads base can be a filesystem of its own, with a
+        lost+found that --apply would delete if it counted as an orphan. A
+        name no workload can have is never a workload's root."""
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "lost+found").mkdir()
+        (base / "gone").mkdir()
+        with _RootBypass():
+            with patch.object(cmd_cleanup, 'iter_workloads', return_value=[]):
+                with patch('pwd.getpwall', return_value=[]):
+                    with patch.object(cmd_cleanup, 'WORKLOADS_BASE', base):
+                        with patch.object(cmd_cleanup.shutil, 'which', return_value=None):
+                            buf = io.StringIO()
+                            with redirect_stdout(buf):
+                                cmd_cleanup.cmd_cleanup(_ns(apply=False, json=True), MagicMock())
+        self.assertEqual(json.loads(buf.getvalue())["orphan_dirs"], [str(base / "gone")])
+
     def test_orphaned_user_not_removed_without_apply(self):
         orphan = self._fake_pwent("_wl-orphan", 15001)
         with _RootBypass():

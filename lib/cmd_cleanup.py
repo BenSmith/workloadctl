@@ -32,6 +32,7 @@ from workload_uid import (
 )
 from workloadctl_core import WorkloadManager, require_root
 from cmd_backup import BACKUP_DIR
+from validation import validate_workload_name
 
 
 def cmd_cleanup(args, manager: WorkloadManager):
@@ -110,6 +111,12 @@ def cmd_cleanup(args, manager: WorkloadManager):
         existing_users = {e.pw_name for e in all_users}
         for d in workloads_base.iterdir():
             if not d.is_dir() or d.name.startswith("."):
+                continue
+            # No workload can have this name, so the dir is not a workload's
+            # root: the filesystem's own lost+found, when the base is a mount.
+            try:
+                validate_workload_name(d.name)
+            except ValueError:
                 continue
             # The shared backup output dir has no _wl- user; it is not an
             # orphaned workload dir (`workloadctl backup` writes here).

@@ -1092,8 +1092,9 @@ sudo workloadctl cleanup [--apply] [--json]
 
 An orphan is a `_wl-*` user, a directory under `/var/lib/workloads/`, or a
 loaded `wl_*` SELinux module that no TOML declares. A workload that is only
-disabled still has its TOML and is never touched, and the backups
-directory is never an orphan. `--apply` removes each orphaned user with its
+disabled still has its TOML and is never touched. The backups directory
+is never an orphan, and nor is a directory whose name no workload can
+have, such as the `lost+found` of a filesystem mounted there. `--apply` removes each orphaned user with its
 ID ranges, the user's whole directory under `/var/lib/workloads/` and its
 egress CA, and each orphaned module. `cleanup` is for state that outlived
 its TOML; to remove a workload you still have a TOML for, use `disable
