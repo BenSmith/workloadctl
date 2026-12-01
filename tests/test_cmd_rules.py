@@ -147,6 +147,29 @@ class DocumentSourceTest(unittest.TestCase):
                 cmd_rules.load_document("wl", self._config())
         self.assertIn("Re-run as root", str(caught.exception))
 
+    def test_config_asked_for_renders_the_toml_over_the_document_on_disk(self):
+        """After an edit not yet applied, the document on disk is the old
+        policy; the question "would my edit allow this" is the TOML's."""
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inspect.json"
+            path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
+            with mock.patch.object(cmd_rules, "inspect_policy_path",
+                                   return_value=str(path)):
+                d, origin, got = cmd_rules.load_document(
+                    "wl", self._config(), from_config=True)
+        self.assertEqual(origin, "config")
+        self.assertIsNone(got)
+        self.assertEqual([r["host"] for r in d["rules"]], ["a.example.com"])
+
+    def test_the_asked_render_says_it_is_not_what_the_listener_was_given(self):
+        """Asked for, a render is not "has not started this boot": the
+        workload may be running on the other document."""
+        text = "\n".join(cmd_rules.render_host(
+            policy(), "a.example.com", "config", None, "myvm", asked=True))
+        self.assertIn("--config", text)
+        self.assertIn("not what the listener was given", text)
+        self.assertNotIn("has not started this boot", text)
+
     def test_the_rendered_case_names_the_workload_and_says_it_is_a_render(self):
         text = "\n".join(cmd_rules.render_all(policy(), "config", None, "myvm"))
         self.assertIn("has not started this boot", text)
@@ -170,7 +193,8 @@ class CommandTest(unittest.TestCase):
 
     def _args(self, **kw):
         fields = {"workload": "wl", "host": None, "path": None,
-                  "method": None, "override": [], "json": False}
+                  "method": None, "override": [], "config": False,
+                  "json": False}
         fields.update(kw)
         return mock.Mock(**fields)
 
@@ -246,6 +270,22 @@ class CommandTest(unittest.TestCase):
                 code, out = self._run(self._args(**kw))
                 self.assertEqual(code, 1)
                 self.assertEqual(out, "")
+
+    def test_config_reaches_the_document_read(self):
+        """--config is passed down as the question of which document; the
+        JSON says it was the TOML's."""
+        seen = []
+        real = cmd_rules.load_document
+
+        def spy(name, config, from_config=False):
+            seen.append(from_config)
+            return real(name, config, from_config)
+
+        with mock.patch.object(cmd_rules, "load_document", side_effect=spy):
+            code, out = self._run(self._args(host="api.example.com",
+                                             config=True, json=True))
+        self.assertEqual((code, seen), (0, [True]))
+        self.assertEqual(json.loads(out)["origin"], "config")
 
     def test_a_path_the_listener_cannot_read_is_reported_refused(self):
         request = self._explain(host="api.example.com", path="/a#b")["request"]

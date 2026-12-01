@@ -8,6 +8,10 @@ Two forms, by whether a host is named:
     moatery's `inspect_explain` reports of the name, and of one request to
     it when a path, method or override is given.
 
+Either form, with `--config`, asks of the TOML as it stands instead: the
+document the next start would write, so an edit not yet applied can be
+asked whether it allows a request.
+
 The document is read through moatery's loader, so a document the listener
 would refuse is refused here too.
 
@@ -38,27 +42,35 @@ from moatery.inspect_policy import policy_from_document
 from rules_validate import HOST_NAME_RE
 
 
-def load_document(name: str, config) -> tuple:
-    """(document, origin, path) for one workload, preferring what is on disk.
+def render_document(name: str, config) -> dict:
+    """The document a start would write, rendered from the TOML through its
+    substrate's own renderer."""
+    if container_uses_inspect(config.config):
+        net = config.config.get("network") or {}
+        return container_inspect_policy(name, net)
+    net = (config.config.get("vm") or {}).get("network") or {}
+    return vm_inspect_policy(name, net)
+
+
+def load_document(name: str, config, from_config: bool = False) -> tuple:
+    """(document, origin, path) for one workload, preferring what is on disk
+    unless `from_config` asks for the TOML.
 
     "disk" is the document `workload-vm-inspect up` wrote at the last listener
-    start: what the listener was given. "config" is rendered here from the TOML
-    for a workload that has not started this boot, through its substrate's own
-    renderer.
+    start: what the listener was given. "config" is rendered here from the TOML,
+    for a workload that has not started this boot or when asked.
 
     Neither is "what the listener is enforcing right now": a listener started
     before an edit holds the previous document. That is the policy digest,
     which `diagnose` checks.
     """
+    if from_config:
+        return render_document(name, config), "config", None
     path = Path(inspect_policy_path(name))
     try:
         text = path.read_text()
     except FileNotFoundError:
-        if container_uses_inspect(config.config):
-            net = config.config.get("network") or {}
-            return container_inspect_policy(name, net), "config", None
-        net = (config.config.get("vm") or {}).get("network") or {}
-        return vm_inspect_policy(name, net), "config", None
+        return render_document(name, config), "config", None
     except PermissionError:
         # Not a fall-back to the TOML render: that would answer a different
         # question than the one asked.
@@ -119,32 +131,38 @@ def _rule_json(rule) -> dict:
             "credential": rule.credential}
 
 
-def _source_lines(origin: str, path, name: str) -> list:
+def _source_lines(origin: str, path, name: str, asked: bool = False) -> list:
     if origin == "disk":
         return [f"  document   {path}",
                 "             written at the last listener start; "
                 "`workloadctl drift` compares it against the TOML"]
+    if asked:
+        return [f"  document   rendered from {name}'s TOML as it stands "
+                "(--config):",
+                "             what the next start would write, not what the "
+                "listener was given"]
     return [f"  document   none on disk — {name} has not started this boot.",
             "             Rendered here from the TOML; this is what a start "
             "would write."]
 
 
-def render_all(policy, origin, path, name) -> list:
+def render_all(policy, origin, path, name, asked=False) -> list:
     """Every rule, most specific first, then `default`."""
     rules = ranked(policy)
     lines = [f"{name} — {len(rules)} rule{'' if len(rules) == 1 else 's'}, "
              f"most specific first"]
-    lines += _source_lines(origin, path, name)
+    lines += _source_lines(origin, path, name, asked)
     lines += [f"  tls        {policy.tls}", ""]
     lines += [f"  {line}" for line in _rule_lines(rules)]
     lines.append(f"  default    {_said(policy.default)}")
     return lines
 
 
-def render_host(policy, host, origin, path, name, request=None) -> list:
+def render_host(policy, host, origin, path, name, request=None,
+                asked=False) -> list:
     """Which document was read, then moatery's report on the name, and on
     `request` (report's method, path and overrides) where one is asked."""
-    return ([name] + _source_lines(origin, path, name) + [""]
+    return ([name] + _source_lines(origin, path, name, asked) + [""]
             + report(policy, host, **(request or {})))
 
 
@@ -177,6 +195,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         metavar="METHOD",
                         help="A method the request's method-override header "
                              "names; repeatable")
+    parser.add_argument("--config", action="store_true",
+                        help="Ask of the TOML as it stands, not the policy "
+                             "the inspector was given at its last start")
     parser.add_argument("--json", action="store_true",
                         help="Print the report as a JSON object")
 
@@ -212,8 +233,9 @@ def cmd_rules(args, manager):
             cli_log.error(refused)
             return 1
 
+    asked = bool(getattr(args, "config", False))
     try:
-        doc, origin, path = load_document(workload, config)
+        doc, origin, path = load_document(workload, config, asked)
         policy = load_policy(doc, path)
     except RuntimeError as exc:
         cli_log.error(str(exc))
@@ -231,8 +253,9 @@ def cmd_rules(args, manager):
         return 0
 
     if host:
-        lines = render_host(policy, host, origin, path, workload, request)
+        lines = render_host(policy, host, origin, path, workload, request,
+                            asked)
     else:
-        lines = render_all(policy, origin, path, workload)
+        lines = render_all(policy, origin, path, workload, asked)
     print("\n".join(lines))
     return 0

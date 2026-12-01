@@ -1130,7 +1130,7 @@ filter](manual/06-networking.md#reading-a-filter) explains them.
 Report what a filtered workload's egress rules decide.
 
 ```
-sudo workloadctl rules [--json] <workload> [HOST [PATH] [--method METHOD] [--override METHOD]...]
+sudo workloadctl rules [--json] [--config] <workload> [HOST [PATH] [--method METHOD] [--override METHOD]...]
 ```
 
 | Argument | Description |
@@ -1139,6 +1139,7 @@ sudo workloadctl rules [--json] <workload> [HOST [PATH] [--method METHOD] [--ove
 | `PATH` | A request path on `HOST`, for the decision on one request (default: `/` with `--method` or `--override`) |
 | `--method METHOD` | The request's method (default: `GET`) |
 | `--override METHOD` | A method the request's method-override header names; repeatable |
+| `--config` | Ask of the TOML as it stands, not the policy the inspector was given at its last start |
 | `--json` | Print the report as JSON |
 
 `rules` reads the policy through moatery's own loader, so its answer is what
@@ -1151,8 +1152,10 @@ reading by reading, as the inspector parses it.
 
 It reads the policy the inspector was given at its last start,
 `/run/workload-vm/_policy/<name>/inspect.json`, or for a workload not
-started this boot renders one from the TOML, and says which. Whether the
-running inspector holds that policy is `diagnose`'s question. `--json`
+started this boot renders one from the TOML, and says which. `--config`
+renders from the TOML even when there is a policy on disk: after an edit
+not yet applied, it answers whether the edit would allow a request.
+Whether the running inspector holds that policy is `diagnose`'s question. `--json`
 prints `workload`, `origin` (`disk` or `config`), `path`, `tls` and
 `default`; with no host, `rules`; with a host, `explain`, the object
 [moatery's `inspect_explain.document`](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)

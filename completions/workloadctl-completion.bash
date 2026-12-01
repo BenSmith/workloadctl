@@ -156,7 +156,7 @@ _workload_ctl_completion() {
             # The workload, then a hostname and a path, neither completed: a
             # rule's host can be a pattern, and the query is for any name.
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--json --method" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--json --config --method --override" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             fi
