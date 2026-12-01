@@ -1155,9 +1155,12 @@ It reads the policy the inspector was given at its last start,
 started this boot renders one from the TOML, and says which. `--config`
 renders from the TOML even when there is a policy on disk: after an edit
 not yet applied, it answers whether the edit would allow a request.
-Whether the running inspector holds that policy is `diagnose`'s question. `--json`
-prints `workload`, `origin` (`disk` or `config`), `path`, `tls` and
-`default`; with no host, `rules`; with a host, `explain`, the object
+Whether the running inspector holds the policy on disk is `diagnose`'s
+question. A TOML that no longer inspects egress, edited and not yet
+applied, still has the policy on disk read, with a warning on stderr.
+`--json` prints `workload`, `origin` (`disk` or `config`), `path`,
+`asked_config` (whether `--config` asked for the TOML, rather than there
+being no policy on disk), `tls` and `default`; with no host, `rules`; with a host, `explain`, the object
 [moatery's `inspect_explain.document`](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)
 returns. `rules` exits 1 for a workload with no inspected egress, a policy it
 cannot read, or a host or request that cannot be one request head.

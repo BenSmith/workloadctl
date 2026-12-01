@@ -52,9 +52,11 @@ def render_document(name: str, config) -> dict:
     return vm_inspect_policy(name, net)
 
 
-def load_document(name: str, config, from_config: bool = False) -> tuple:
+def load_document(name: str, config, from_config: bool = False,
+                  render: bool = True) -> tuple:
     """(document, origin, path) for one workload, preferring what is on disk
-    unless `from_config` asks for the TOML.
+    unless `from_config` asks for the TOML. With `render` false (a TOML
+    that inspects nothing), only what is on disk.
 
     "disk" is the document `workload-vm-inspect up` wrote at the last listener
     start: what the listener was given. "config" is rendered here from the TOML,
@@ -70,6 +72,9 @@ def load_document(name: str, config, from_config: bool = False) -> tuple:
     try:
         text = path.read_text()
     except FileNotFoundError:
+        if not render:
+            raise RuntimeError(f"{name} has no inspected egress, and no "
+                               f"document at {path}") from None
         return render_document(name, config), "config", None
     except PermissionError:
         # Not a fall-back to the TOML render: that would answer a different
@@ -207,9 +212,15 @@ def cmd_rules(args, manager):
     json_mode = bool(getattr(args, "json", False))
     workload = str(args.workload)
     config = load_config_or_exit(workload, json_mode=json_mode)
+    asked = bool(getattr(args, "config", False))
 
-    if not (vm_uses_inspect(config.config)
-            or container_uses_inspect(config.config)):
+    # The TOML decides whether there is a document to render, not whether
+    # there is one on disk: an edit not yet applied that drops the filter
+    # leaves the listener on the document it was given.
+    filtered = (vm_uses_inspect(config.config)
+                or container_uses_inspect(config.config))
+    if not filtered and (asked
+                         or not Path(inspect_policy_path(workload)).exists()):
         cli_log.error(
             f"{workload} has no inspected egress, so there is no policy "
             "document. Egress filtering is a [network] trigger on a "
@@ -233,18 +244,24 @@ def cmd_rules(args, manager):
             cli_log.error(refused)
             return 1
 
-    asked = bool(getattr(args, "config", False))
     try:
-        doc, origin, path = load_document(workload, config, asked)
+        doc, origin, path = load_document(workload, config, asked,
+                                          render=filtered)
         policy = load_policy(doc, path)
     except RuntimeError as exc:
         cli_log.error(str(exc))
         return 1
+    if not filtered:
+        cli_log.warn(
+            f"{workload}'s TOML as it stands inspects no egress; this is the "
+            "document its inspector was given at its last start this boot. "
+            "Whether one still runs is `workloadctl diagnose`'s question.")
 
     request = {"method": method, "path": req, "overrides": overrides}
     if json_mode:
         payload = {"workload": workload, "origin": origin, "path": path,
-                   "tls": policy.tls, "default": _rule_json(policy.default)}
+                   "asked_config": asked, "tls": policy.tls,
+                   "default": _rule_json(policy.default)}
         if host:
             payload["explain"] = explain_document(policy, host, **request)
         else:

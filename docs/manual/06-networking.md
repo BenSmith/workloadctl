@@ -1008,8 +1008,9 @@ It says which document it read: the one the inspector was given at its last
 start, under `/run/workload-vm/_policy/<name>/`, or a rendering of the TOML for
 a workload that has not started this boot. `--config` asks of the TOML as
 it stands instead, so after an edit you can check that it allows a request
-before `recreate` or a restart applies it. Neither is proof of what the
-running inspector holds; `diagnose` checks that. `--json` prints the report
+before `recreate` or a restart applies it. None of these is proof of what
+the running inspector holds; `diagnose` checks whether it holds the
+policy on disk. `--json` prints the report
 as JSON.
 
 ### What did it do: `egress`

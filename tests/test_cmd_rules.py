@@ -198,7 +198,8 @@ class CommandTest(unittest.TestCase):
         fields.update(kw)
         return mock.Mock(**fields)
 
-    def _run(self, args, config=None, uses_inspect=True):
+    def _run(self, args, config=None, uses_inspect=True,
+             on_disk="/nonexistent/inspect.json"):
         if config is None:
             config = {"vm": {"network": self.NET}}
         cfg = mock.Mock()
@@ -209,7 +210,7 @@ class CommandTest(unittest.TestCase):
              mock.patch.object(cmd_rules, "vm_uses_inspect",
                                return_value=uses_inspect), \
              mock.patch.object(cmd_rules, "inspect_policy_path",
-                               return_value="/nonexistent/inspect.json"), \
+                               return_value=on_disk), \
              redirect_stdout(buf):
             code = cmd_rules.cmd_rules(args, mock.Mock())
         return code, buf.getvalue()
@@ -277,15 +278,41 @@ class CommandTest(unittest.TestCase):
         seen = []
         real = cmd_rules.load_document
 
-        def spy(name, config, from_config=False):
+        def spy(name, config, from_config=False, **kw):
             seen.append(from_config)
-            return real(name, config, from_config)
+            return real(name, config, from_config, **kw)
 
         with mock.patch.object(cmd_rules, "load_document", side_effect=spy):
             code, out = self._run(self._args(host="api.example.com",
                                              config=True, json=True))
         self.assertEqual((code, seen), (0, [True]))
         self.assertEqual(json.loads(out)["origin"], "config")
+        self.assertIs(json.loads(out)["asked_config"], True)
+
+    def test_a_render_not_asked_for_says_so_in_json(self):
+        """origin "config" is also a workload not started this boot;
+        asked_config tells that from --config."""
+        code, out = self._run(self._args(host="api.example.com", json=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["origin"], "config")
+        self.assertIs(json.loads(out)["asked_config"], False)
+
+    def test_a_toml_that_dropped_the_filter_still_has_its_document_read(self):
+        """An edit not yet applied that removes the filter leaves the
+        listener on the document it was given: that is still asked, with a
+        warning, and --config, which asks of the TOML, is refused."""
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inspect.json"
+            path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
+            with mock.patch.object(cmd_rules.cli_log, "warn") as warned:
+                code, out = self._run(self._args(json=True), uses_inspect=False,
+                                      on_disk=str(path))
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["origin"], "disk")
+            self.assertIn("inspects no egress", warned.call_args.args[0])
+            code, out = self._run(self._args(config=True), uses_inspect=False,
+                                  on_disk=str(path))
+            self.assertEqual((code, out), (1, ""))
 
     def test_a_path_the_listener_cannot_read_is_reported_refused(self):
         request = self._explain(host="api.example.com", path="/a#b")["request"]
