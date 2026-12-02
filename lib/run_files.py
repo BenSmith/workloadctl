@@ -73,7 +73,7 @@ class WorkloadRunFile:
     role  — which unit family, for callers that want a specific member:
             'main' | 'setup' | 'build' | 'pod' | 'net' | 'container' |
             'virtiofs' | 'sysusers' | 'dropin' | 'seccomp' | 'env' |
-            'secrets'.
+            'secrets' | 'passt'.
     emitted — True iff the generator writes this file for THIS config (the
             emitted view). False marks the removable-only superset entries
             (-pod/-net listed for non-matching modes) and the runtime-written
@@ -260,6 +260,12 @@ def workload_run_files(config) -> list[WorkloadRunFile]:
     files.append(
         WorkloadRunFile(env / f"workload-{name}.secrets", "env-file", "secrets", False)
     )
+    # A VM's netdev env (workload-vm-netdev writes it at each start), the
+    # address and port it gives passt; nothing else removes it.
+    if config.is_vm:
+        files.append(
+            WorkloadRunFile(env / f"workload-{name}.passt", "env-file", "passt", False)
+        )
     # Per-container .secrets gate on the SAME discriminator as the per-container
     # units above (mode != "single"), not is_multi — a split discriminator here
     # strands loaded units when the two disagree (cmd_disable would unlink these

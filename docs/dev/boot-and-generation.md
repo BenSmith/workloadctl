@@ -152,11 +152,12 @@ directory. The seccomp profile is the baseline installed when the generator
 ran, with the workload's extra syscalls, netlink protocols and 32-bit
 architectures allowed; the containers' `--security-opt=seccomp=` names it.
 
-Three more are written at runtime rather than by the generator:
+Four more are written at runtime rather than by the generator:
 
 | File under `/run/workload-env/` | Written by |
 |---|---|
 | `workload-<name>.env` | `workload-ensure-user`, at every setup run |
+| `workload-<name>.passt` | `workload-vm-netdev`, at each start of a VM |
 | `workload-<name>.secrets` | `workload-write-env`, for a `single`-mode container |
 | `workload-<name>-<container>.secrets` | `workload-write-env`, for each container in `pod` or `bridge` mode |
 

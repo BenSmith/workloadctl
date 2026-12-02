@@ -17,7 +17,7 @@ user.
 | [`build`](#build) | Build a container workload's image from its bundle build context |
 | [`bundle`](#bundle) | Add, update or remove a bundle in `/etc/workloadctl/bundles/` from a signed OCI artifact or a directory |
 | [`catalog`](#catalog) | List the shipped and local bundles |
-| [`cleanup`](#cleanup) | Find, and with `--apply` remove, users, directories and SELinux modules no TOML declares |
+| [`cleanup`](#cleanup) | Find, and with `--apply` remove, users, directories, SELinux modules and `/run` state no TOML declares |
 | [`cp`](#cp) | Copy files into or out of a running container |
 | [`create`](#create) | Write a container workload's TOML from flags |
 | [`diagnose`](#diagnose) | Run the host-setup checks for one workload, with a fix for each failure |
@@ -1092,13 +1092,18 @@ sudo workloadctl cleanup [--apply] [--json]
 | `--apply` | Remove what was found (default: only list it) |
 | `--json` | Print the findings and removals as JSON |
 
-An orphan is a `_wl-*` user, a directory under `/var/lib/workloads/`, or a
-loaded `wl_*` SELinux module that no TOML declares. A workload that is only
+An orphan is a `_wl-*` user, a directory under `/var/lib/workloads/`, a
+loaded `wl_*` SELinux module, or runtime state in `/run` (a workload's
+directory under `/run/workload-vm/`, its egress policy under
+`/run/workload-vm/_policy/`, and its `.env`, `.passt` and `.secrets` files
+under `/run/workload-env/`) that no TOML declares. Runtime state whose
+workload's main unit is still in `/run/systemd/system` is not an orphan yet. A workload that is only
 disabled still has its TOML and is never touched. The backups directory
 is never an orphan, and nor is a directory whose name no workload can
 have, such as the `lost+found` of a filesystem mounted there. `--apply` removes each orphaned user with its
 ID ranges, the user's whole directory under `/var/lib/workloads/` and its
-egress CA, and each orphaned module. `cleanup` is for state that outlived
+egress CA, each orphaned module, and each orphaned file or directory in
+`/run`. `cleanup` is for state that outlived
 its TOML; to remove a workload you still have a TOML for, use `disable
 --purge`, which also removes the egress record, the runtime files and a
 VM's firewall set entries.
@@ -1112,8 +1117,9 @@ deployment](manual/09-operating.md#state-from-another-bootc-deployment) and
 [ADR 005](adr/005-var-state-deployment-provenance.md).
 
 `--json` prints `dry_run`, `orphan_users`, `orphan_dirs`,
-`orphan_modules`, `skipped_other_deployment` (each `name`, `path`,
-`deployment`), `removed_users`, `removed_dirs` and `removed_modules`.
+`orphan_modules`, `orphan_runtime` (paths), `skipped_other_deployment`
+(each `name`, `path`, `deployment`), `removed_users`, `removed_dirs`,
+`removed_modules` and `removed_runtime`.
 
 [↑ top](#workloadctl-command-reference)
 

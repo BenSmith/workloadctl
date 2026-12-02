@@ -500,6 +500,18 @@ class TestRunFilesMembership(unittest.TestCase):
             # env-files are owned run-files too, not systemd units:
             self.assertTrue(by_kind.get('env-file'))
 
+    def test_a_vm_s_passt_env_is_its_own_for_purge(self):
+        # workload-vm-netdev writes it at each start; nothing else removed
+        # it, so a purged VM left it in /run/workload-env until a reboot.
+        with _Config(VM_TOML, 'guest') as config:
+            env = {Path(rf.path).name for rf in workload_run_files(config)
+                   if rf.kind == 'env-file'}
+            self.assertIn('workload-guest.passt', env)
+        with _Config(SINGLE_TOML, 'box') as config:
+            env = {Path(rf.path).name for rf in workload_run_files(config)
+                   if rf.kind == 'env-file'}
+            self.assertNotIn('workload-box.passt', env)
+
     def _per_container_names(self, config):
         """(units, secrets): container-local names carried by the per-container
         .service units and by the per-container .secrets env-files."""

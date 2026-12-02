@@ -2,9 +2,10 @@
 cmd_cleanup — sweep orphaned workload users, directories and SELinux modules.
 
 An orphan is state whose workload no longer has a config at all: a _wl-* user, a
-/var/lib/workloads/<name> dir, or a loaded wl_* SELinux module that no TOML
-declares. Keyed on declaration rather than enabled state, so a merely-disabled
-workload is never swept. Defaults to a dry run; --apply removes.
+/var/lib/workloads/<name> dir, a loaded wl_* SELinux module that no TOML
+declares, or what it left in /run: its runtime dir, its egress policy, and its
+.env/.passt/.secrets files. Keyed on declaration rather than enabled state, so
+a merely-disabled workload is never swept. Defaults to a dry run; --apply removes.
 
 "No config at all" is a per-deployment statement on an ostree host, where /etc is
 per-deployment and /var is shared — so a `bootc rollback` manufactures orphans
@@ -16,16 +17,19 @@ never swept; see lib/deployment.py for the full rule.
 import json
 from pathlib import Path
 import pwd
+import re
 import shutil
 import subprocess
 import sys
 import tomllib
 
 import deployment
-from config_parser import WORKLOADS_BASE
+from config_parser import SOCKET_DIR, WORKLOADS_BASE
+from egress_policy import POLICY_DIR
+from run_files import workload_env_dir
 from workload_lib import (
-    iter_workloads, selinux_module_name, USERNAME_PREFIX, workload_egress_dir,
-    workload_username,
+    RUN_SYSTEMD_SYSTEM, iter_workloads, selinux_module_name, USERNAME_PREFIX,
+    workload_egress_dir, workload_username,
 )
 from workload_uid import (
     remove_subid_entries, subid_files_with_entries, wait_logind_release,
@@ -33,6 +37,66 @@ from workload_uid import (
 from workloadctl_core import WorkloadManager, require_root
 from cmd_backup import BACKUP_DIR
 from validation import validate_workload_name
+
+
+# Where a workload leaves state in /run; module constants so tests can move them.
+RUNTIME_ROOT = SOCKET_DIR
+POLICY_ROOT = Path(POLICY_DIR)
+UNIT_DIR = RUN_SYSTEMD_SYSTEM
+
+_ENV_FILE = re.compile(r"workload-(.+)\.(env|passt|secrets)")
+
+
+def _orphan_runtime(configured_names) -> list[Path]:
+    """What workloads with no config left in /run.
+
+    A purge removes these, but a TOML deleted by hand, or a purge by a build
+    that did not yet know a file, leaves them, and `drift` then reports the
+    policy as a whole document against /dev/null with nothing to remove it.
+
+    /run is a tmpfs, so a `bootc rollback`, which reboots, never leaves state
+    of another deployment here: no deployment guard is needed, unlike /var.
+    A name whose main unit is still in the run tree is spared: its service
+    may still be running on these files until the next daemon-reload.
+    """
+    def claimed(name: str) -> bool:
+        return (name in configured_names
+                or (UNIT_DIR / f"workload-{name}.service").exists())
+
+    found: list[Path] = []
+    for root in (RUNTIME_ROOT, POLICY_ROOT):
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for d in entries:
+            if not d.is_dir() or d.is_symlink():
+                continue
+            # _policy, _seed and the like are shared, not a workload's.
+            try:
+                validate_workload_name(d.name)
+            except ValueError:
+                continue
+            if not claimed(d.name):
+                found.append(d)
+
+    try:
+        env_files = sorted(workload_env_dir().iterdir())
+    except OSError:
+        env_files = []
+    for f in env_files:
+        m = _ENV_FILE.fullmatch(f.name)
+        if not m or not f.is_file():
+            continue
+        stem, kind = m.groups()
+        # workload-<name>-<container>.secrets: any name it may start with
+        # claims it, so a file is only an orphan when no workload could own it.
+        parts = stem.split("-")
+        owners = (["-".join(parts[:i]) for i in range(1, len(parts) + 1)]
+                  if kind == "secrets" else [stem])
+        if not any(claimed(o) for o in owners):
+            found.append(f)
+    return found
 
 
 def cmd_cleanup(args, manager: WorkloadManager):
@@ -145,6 +209,11 @@ def cmd_cleanup(args, manager: WorkloadManager):
         if root.exists() and root not in orphaned_dirs:
             orphaned_dirs.append(root)
 
+    # A TOML that does not parse still names its workload by its directory:
+    # sweeping a live workload's /run state over a typo is not cleanup.
+    orphaned_runtime = _orphan_runtime(
+        configured_names | {name for name, _ in iter_workloads()})
+
     # Reported in every JSON document, dry-run or not, and always empty off
     # ostree. A consumer that never sees a non-empty list still knows the key.
     skipped_json = [
@@ -177,24 +246,29 @@ def cmd_cleanup(args, manager: WorkloadManager):
             "orphan_users": [e.pw_name for e in orphaned_users],
             "orphan_dirs": [str(d) for d in orphaned_dirs],
             "orphan_modules": orphaned_modules,
+            "orphan_runtime": [str(p) for p in orphaned_runtime],
             "skipped_other_deployment": skipped_json,
             "removed_users": [],
             "removed_dirs": [],
-            "removed_modules": []
+            "removed_modules": [],
+            "removed_runtime": []
         }, indent=2))
         return
 
-    if not orphaned_users and not orphaned_dirs and not orphaned_modules:
+    if (not orphaned_users and not orphaned_dirs and not orphaned_modules
+            and not orphaned_runtime):
         if args.json:
             print(json.dumps({
                 "dry_run": not apply,
                 "orphan_users": [],
                 "orphan_dirs": [],
                 "orphan_modules": [],
+                "orphan_runtime": [],
                 "skipped_other_deployment": skipped_json,
                 "removed_users": [],
                 "removed_dirs": [],
-                "removed_modules": []
+                "removed_modules": [],
+                "removed_runtime": []
             }, indent=2))
         else:
             print("Nothing to clean up.")
@@ -224,6 +298,11 @@ def cmd_cleanup(args, manager: WorkloadManager):
             print(f"\nOrphaned SELinux modules ({len(orphaned_modules)}):")
             for m in orphaned_modules:
                 print(f"  {m}  (no workload declares selinux_policy)")
+
+        if orphaned_runtime:
+            print(f"\nOrphaned runtime state in /run ({len(orphaned_runtime)}):")
+            for p in orphaned_runtime:
+                print(f"  {p}")
 
         # After the --apply hint, never between the orphan lists and it: "the
         # above" has to mean the orphans, not the state deliberately spared.
@@ -286,16 +365,36 @@ def cmd_cleanup(args, manager: WorkloadManager):
         elif not args.json:
             print(f"  ✗ Failed to remove {m}: {rc.stderr.strip()}", file=sys.stderr)
 
+    # Remove orphaned runtime state
+    removed_runtime = []
+    for p in orphaned_runtime:
+        try:
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            if not args.json:
+                print(f"  ✗ Failed to remove {p}: {e}", file=sys.stderr)
+            continue
+        removed_runtime.append(str(p))
+        if not args.json:
+            print(f"  ✓ Removed {p}")
+
     if args.json:
         print(json.dumps({
             "dry_run": False,
             "orphan_users": [e.pw_name for e in orphaned_users],
             "orphan_dirs": [str(d) for d in orphaned_dirs],
             "orphan_modules": orphaned_modules,
+            "orphan_runtime": [str(p) for p in orphaned_runtime],
             "skipped_other_deployment": skipped_json,
             "removed_users": removed_users,
             "removed_dirs": removed_dirs,
-            "removed_modules": removed_modules
+            "removed_modules": removed_modules,
+            "removed_runtime": removed_runtime
         }, indent=2))
     else:
         print("\nCleanup complete.")
