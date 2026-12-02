@@ -198,6 +198,13 @@ def cmd_disable(args, manager: WorkloadManager):
     info(f"  Stopping {config.service_name}...")
     attempt(f"stop {config.service_name}",
             lambda: subprocess.run(["systemctl", "stop", config.service_name], check=False))
+    # And its failed state, as for the helpers below: systemd keeps a unit's
+    # `failed` after its fragment is removed (LoadState=not-found,
+    # ActiveState=failed), so a workload whose service had failed read
+    # UNHEALTHY in doctor once disabled or purged, until the next boot.
+    attempt(f"reset-failed {config.service_name}",
+            lambda: subprocess.run(["systemctl", "reset-failed", config.service_name],
+                                   check=False, capture_output=True))
 
     # Stop and reset the workload's RemainAfterExit=yes oneshot helpers so they
     # re-run on the next enable. They stay "active (exited)" after the umbrella

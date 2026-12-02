@@ -411,6 +411,31 @@ class TestDisableRemovesRunFiles(unittest.TestCase):
         # Exact-name removal must not touch the prefix-sibling's file.
         self.assertTrue(sibling.exists(), "sibling 'pp-extra' must be untouched")
 
+    def test_the_main_service_s_failed_state_is_reset(self):
+        """systemd keeps a failed unit's state after its file is gone, and
+        doctor read that as UNHEALTHY on a disabled or purged workload."""
+        run = Path(tempfile.mkdtemp())
+        systemctl = MagicMock()
+        with _Env(SINGLE_TOML, 'pp') as (config, _env_dir):
+            args = SimpleNamespace(workload='pp', purge=False)
+            with patch.object(cmd_disable, 'require_root', lambda: None), \
+                 patch.object(substrate_container, 'RUN_SYSTEMD_SYSTEM', run), \
+                 patch.object(run_files, 'RUN_SYSTEMD_SYSTEM', run), \
+                 patch.object(cmd_disable.subprocess, 'run', systemctl), \
+                 patch.object(cmd_disable, 'run_host_setup', MagicMock()), \
+                 patch.object(cmd_disable, 'apply_selinux_policy', MagicMock()), \
+                 patch.object(cmd_disable, '_stop_user_manager', MagicMock(return_value=False)), \
+                 patch.object(VMSubstrate, 'teardown', MagicMock(return_value=[])), \
+                 patch.object(cmd_disable, 'workload_enabled_marker',
+                              MagicMock(return_value=MagicMock())), \
+                 patch.object(type(config), 'uid', property(lambda self: 10005)):
+                cmd_disable.cmd_disable(args, MagicMock())
+        argvs = [c.args[0] for c in systemctl.call_args_list if c.args]
+        self.assertIn(["systemctl", "reset-failed", "workload-pp.service"], argvs)
+        # After its stop, so a failure in stopping is reset too.
+        self.assertLess(argvs.index(["systemctl", "stop", "workload-pp.service"]),
+                        argvs.index(["systemctl", "reset-failed", "workload-pp.service"]))
+
     def test_run_file_removal_tolerates_absent_user(self):
         # Regression: a second disable (or any disable after the user is already
         # gone) must not abort. The container drop-in path is keyed by the
