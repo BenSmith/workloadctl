@@ -12,9 +12,14 @@ transient unit whose ExecStopPost removes the nftables rule and the QEMU
 object, so a dropped session or a `kill -9` cannot leave either behind. See
 lib/pcap.py.
 """
+from datetime import datetime
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 import cli_log
 from pcap import (
@@ -211,11 +216,17 @@ def _start_capture(args, config) -> int:
     _say(args, render_plan(plan))
     _say(args)
 
+    # In the foreground the follow starts before the unit, so the helper's
+    # first lines (the rule it installs, the tcpdump it runs) are shown too.
+    follow = None if getattr(args, "detach", False) else _Follow(unit)
+
     helper_args = _helper_args(config, plan, args, bpf)
     result = subprocess.run(systemd_run_argv(config.name, helper_args,
                                              duration=duration),
                             capture_output=True, text=True)
     if result.returncode != 0:
+        if follow:
+            follow.close()
         cli_log.error(f"could not start {unit}: {result.stderr.strip()}")
         return 1
 
@@ -223,6 +234,8 @@ def _start_capture(args, config) -> int:
     # happen after this command exits 0 — so settle and confirm before
     # returning, rather than reporting success for something already dead.
     if not _settled(unit):
+        if follow:
+            follow.close()
         cli_log.error(
             f"{unit} did not stay running. Its output: "
             f"journalctl -u {unit}")
@@ -240,15 +253,18 @@ def _start_capture(args, config) -> int:
         return 0
 
     # Foreground is this command *following* the unit, not running the capture.
+    # It returns when the unit ends: at the capture's duration, size or packet
+    # count, or at Ctrl-C, which stops the unit.
     _say(args, f"Following {unit}. Ctrl-C stops it.")
     try:
-        subprocess.run(["journalctl", "-u", unit, "-f", "-o", "cat",
-                        "--since", "now"])
+        while _unit_running(unit):
+            time.sleep(_FOLLOW_POLL_SECONDS)
     except KeyboardInterrupt:
         pass
     finally:
         subprocess.run(["systemctl", "stop", unit],
                        capture_output=True, text=True)
+        follow.close()
     return 0
 
 
@@ -272,6 +288,57 @@ def _unit_active(unit: str) -> bool:
     result = subprocess.run(["systemctl", "is-active", unit],
                             capture_output=True, text=True)
     return result.stdout.strip() == "active"
+
+
+_FOLLOW_POLL_SECONDS = 0.5
+
+
+def _unit_running(unit: str) -> bool:
+    """Whether the unit has yet to end. Deactivating counts as running: its
+    ExecStopPost is still removing the rule, and says so in the journal."""
+    result = subprocess.run(["systemctl", "is-active", unit],
+                            capture_output=True, text=True)
+    return result.stdout.strip() in ("active", "activating", "deactivating",
+                                     "reloading")
+
+
+class _Follow:
+    """The unit's journal, shown as it is written, until close().
+
+    `journalctl -f` never exits by itself, so the CLI watches the unit and
+    ends the follow when the unit ends. The follow reads a moment behind the
+    journal, and the unit's last lines (the completeness report, the rule's
+    removal) land in that moment, so close() prints what it had not shown
+    yet: the follow leaves a cursor file at its last entry, and a second
+    read starts after it.
+    """
+
+    def __init__(self, unit: str):
+        self.unit = unit
+        # From before the follow starts: the read at close starts here when
+        # the follow showed nothing and so wrote no cursor.
+        self.since = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        self.tempdir = tempfile.mkdtemp(prefix="workloadctl-pcap-")
+        self.cursor = os.path.join(self.tempdir, "cursor")
+        self.proc = subprocess.Popen(
+            ["journalctl", "-u", unit, "-f", "-n", "0", "-o", "cat", "-q",
+             "--cursor-file", self.cursor])
+
+    def close(self) -> None:
+        try:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            rest = (["--cursor-file", self.cursor]
+                    if os.path.exists(self.cursor) else ["--since", self.since])
+            subprocess.run(["journalctl", "-u", self.unit, "-o", "cat", "-q",
+                            *rest])
+        finally:
+            shutil.rmtree(self.tempdir, ignore_errors=True)
 
 
 # How long a capture is given to prove it is running rather than merely

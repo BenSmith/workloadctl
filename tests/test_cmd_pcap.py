@@ -30,6 +30,7 @@ subprocess here is a fake, so what is proven is the decision, not the capture.
 
 import ast
 import json
+import os
 import unittest
 import unittest.mock as mock
 from contextlib import redirect_stdout, redirect_stderr
@@ -94,6 +95,14 @@ class FakeRun:
             return SimpleNamespace(returncode=self.systemd_run_rc, stdout="",
                                    stderr=self.stderr)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def popen(self, argv, **kwargs):
+        """`subprocess.Popen`, for the follow's journalctl. Recorded with the
+        runs, so a test can see what started before what."""
+        self.calls.append(list(argv))
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        return proc
 
     def ran(self, program):
         return [c for c in self.calls if c and c[0] == program]
@@ -433,9 +442,15 @@ class TestStartOutcomes(PcapTestCase):
 
     def _start(self, *argv, fake=None):
         fake = fake or FakeRun(is_active=("inactive",))
-        with mock.patch("cmd_pcap.subprocess.run", fake):
+        with mock.patch("cmd_pcap.subprocess.run", fake), \
+             mock.patch("cmd_pcap.subprocess.Popen", fake.popen), \
+             mock.patch("cmd_pcap.time.sleep"):
             rc = self.call(_start_capture, _args(*argv), vm_config())
         return rc, fake
+
+    def _follows(self, fake):
+        """The follow's journalctl: the one with -f."""
+        return [c for c in fake.ran("journalctl") if "-f" in c]
 
     def test_a_refused_unit_is_a_failure_not_a_silent_success(self):
         rc, _ = self._start("fj", fake=FakeRun(is_active=("inactive",),
@@ -472,25 +487,96 @@ class TestStartOutcomes(PcapTestCase):
         capture — so leaving it running would outlive the session that asked."""
         rc, fake = self._start("fj")
         self.assertEqual(rc, 0)
-        self.assertEqual(fake.ran("journalctl")[0][:3],
+        self.assertEqual(self._follows(fake)[0][:3],
                          ["journalctl", "-u", pcap_unit_name("fj")])
         self.assertEqual([c for c in fake.calls
                           if c[:2] == ["systemctl", "stop"]][-1][2],
                          pcap_unit_name("fj"))
 
-    def test_ctrl_c_stops_the_capture_rather_than_leaving_it_behind(self):
-        fake = FakeRun(is_active=("inactive",))
-        real = fake.__call__
+    def test_the_follow_starts_before_the_unit(self):
+        """So the helper's first lines, the rule it installs and the tcpdump
+        it runs, are shown too."""
+        _, fake = self._start("fj")
+        programs = [c[0] for c in fake.calls]
+        self.assertLess(fake.calls.index(self._follows(fake)[0]),
+                        programs.index("systemd-run"))
 
-        def interrupt(argv, **kwargs):
-            if argv and argv[0] == "journalctl":
-                fake.calls.append(list(argv))
-                raise KeyboardInterrupt
-            return real(argv, **kwargs)
-        with mock.patch("cmd_pcap.subprocess.run", interrupt):
+    def test_the_follow_returns_when_the_unit_ends(self):
+        """At its duration, size or packet count the unit ends by itself, and
+        `journalctl -f` never would: the follow ends with the unit, not at a
+        Ctrl-C nobody needs to press."""
+        # The already-running check, then three readings of the follow.
+        fake = FakeRun(is_active=("inactive", "active", "deactivating",
+                                  "inactive"))
+        rc, fake = self._start("fj", fake=fake)
+        self.assertEqual(rc, 0)
+        self.assertEqual(fake.states, ["inactive"])
+
+    def test_ctrl_c_stops_the_capture_rather_than_leaving_it_behind(self):
+        fake = FakeRun(is_active=("inactive", "active"))
+        with mock.patch("cmd_pcap.subprocess.run", fake), \
+             mock.patch("cmd_pcap.subprocess.Popen", fake.popen), \
+             mock.patch("cmd_pcap.time.sleep", side_effect=KeyboardInterrupt):
             rc = self.call(_start_capture, _args("fj"), vm_config())
         self.assertEqual(rc, 0)
         self.assertTrue([c for c in fake.calls if c[:2] == ["systemctl", "stop"]])
+
+    def test_a_refused_unit_ends_the_follow(self):
+        fake = FakeRun(is_active=("inactive",), systemd_run_rc=1)
+        procs = []
+
+        def popen(argv, **kwargs):
+            procs.append(fake.popen(argv, **kwargs))
+            return procs[-1]
+        with mock.patch("cmd_pcap.subprocess.run", fake), \
+             mock.patch("cmd_pcap.subprocess.Popen", popen):
+            rc = self.call(_start_capture, _args("fj"), vm_config())
+        self.assertEqual(rc, 1)
+        procs[0].terminate.assert_called_once()
+
+
+class TestFollowClose(PcapTestCase):
+    """The follow reads a moment behind the journal, and the unit's last lines,
+    the completeness report and the rule's removal, land in that moment. close()
+    prints what the follow had not shown yet."""
+
+    def _close(self, *, cursor_written):
+        fake = FakeRun()
+
+        def popen(argv, **kwargs):
+            if cursor_written:
+                cursor = argv[argv.index("--cursor-file") + 1]
+                Path(cursor).write_text("s=0;i=1\n")
+            return fake.popen(argv, **kwargs)
+        with mock.patch("cmd_pcap.subprocess.run", fake), \
+             mock.patch("cmd_pcap.subprocess.Popen", popen):
+            follow = cmd_pcap._Follow(pcap_unit_name("fj"))
+            follow.close()
+        follow_argv, rest = fake.ran("journalctl")
+        return follow, follow_argv, rest
+
+    def test_the_rest_starts_after_the_follows_cursor(self):
+        follow, follow_argv, rest = self._close(cursor_written=True)
+        cursor = follow_argv[follow_argv.index("--cursor-file") + 1]
+        self.assertNotIn("-f", rest)
+        self.assertEqual(rest[rest.index("--cursor-file") + 1], cursor)
+
+    def test_a_follow_that_showed_nothing_reads_from_its_start(self):
+        """It wrote no cursor, and without one the read would start at the
+        unit's first capture."""
+        follow, _, rest = self._close(cursor_written=False)
+        self.assertEqual(rest[rest.index("--since") + 1], follow.since)
+        self.assertNotIn("--cursor-file", rest)
+
+    def test_the_follow_starts_at_the_journals_end(self):
+        """-n 0: the unit name is reused by every capture of the workload, and
+        the last capture's lines are not this one's."""
+        _, follow_argv, _ = self._close(cursor_written=False)
+        self.assertEqual(follow_argv[follow_argv.index("-n") + 1], "0")
+
+    def test_the_cursor_does_not_outlive_the_follow(self):
+        follow, _, _ = self._close(cursor_written=True)
+        self.assertFalse(os.path.exists(follow.tempdir))
 
 
 class TestHelperArgs(PcapTestCase):

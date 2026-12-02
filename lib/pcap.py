@@ -503,6 +503,12 @@ def tcpdump_argv(uid: int, snaplen: int, *, write: str | None = None,
     # comparing two files. -U flushes per packet so a following reader sees
     # traffic as it happens rather than a block at a time.
     argv += ["-U"]
+    # -U flushes only a -w file. Without -w the decode goes to the unit's
+    # journal through a pipe, which stdio buffers by the block, so the
+    # foreground follow would show nothing until the capture ended. -l
+    # flushes the decode a line at a time.
+    if not write:
+        argv.append("-l")
     # Ahead of every optional flag so it is visible in `--dry-run`
     # output next to the snaplen, the other knob that decides whether
     # this capture is complete.
@@ -572,13 +578,17 @@ def guest_staging_path(name: str) -> str:
 # A try/finally handles Ctrl-C and nothing else — not a dropped session, not
 # kill -9, not someone walking away. So the capture is owned by a transient
 # unit whose ExecStopPost removes the nft rule and the QMP object. That one
-# mechanism absorbs four worries: the duration bound is RuntimeMaxSec, teardown
+# mechanism absorbs four worries: RuntimeMaxSec backs the duration bound, teardown
 # runs on timeout/failure/kill/reboot, --list and --stop are thin wrappers over
 # systemctl, and sweeping leftovers on the next invocation becomes unnecessary
 # rather than merely automated.
 
 PCAP_UNIT_PREFIX = "workload-pcap-"
 PCAP_HELPER = "/usr/libexec/workloadctl/workload-pcap"
+# Seconds past the duration before RuntimeMaxSec stops a helper that did not
+# end the capture itself. Its teardown waits up to 10s for each reader, then
+# corrects and moves a guest file, so a minute is ample.
+PCAP_STOP_GRACE = 60
 
 
 def pcap_unit_name(name: str) -> str:
@@ -598,12 +608,16 @@ def systemd_run_argv(name: str, helper_args: list[str], *,
     an ordinary exit, and covers nothing else — not `kill -9`, not an OOM kill,
     not the RuntimeMaxSec timeout landing between two of its statements. The
     unit runs this on every one of those, including a failed start.
+
+    The helper ends the capture at its duration itself, so the unit ends as a
+    success. RuntimeMaxSec is set past it by PCAP_STOP_GRACE, the time the
+    helper's teardown may take, as the backstop for a helper that hangs.
     """
     argv = ["systemd-run", "--collect", f"--unit={pcap_unit_name(name)}",
             "--property=Type=exec",
             f"--property=ExecStopPost={PCAP_HELPER} cleanup {name}"]
     if duration:
-        argv.append(f"--property=RuntimeMaxSec={duration}")
+        argv.append(f"--property=RuntimeMaxSec={duration + PCAP_STOP_GRACE}")
     return argv + [PCAP_HELPER, *helper_args]
 
 

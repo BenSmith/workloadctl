@@ -1258,7 +1258,8 @@ which for a filtered workload shows ports 80 and 443 already redirected to
 its inspector. The guest vantage sees the workload's own packets before
 passt or pasta translated them. The capture runs as the transient unit
 `workload-pcap-<name>.service`, which removes its firewall rule when it
-stops; without `--detach`, `pcap` follows it until you press Ctrl-C. The
+stops; without `--detach`, `pcap` shows its output as it comes and returns
+when it stops, at a bound or when you press Ctrl-C. The
 host vantage needs `tcpdump`. Starting and stopping a capture needs root;
 `-D`, `--list` and `--dry-run` do not. See [Capturing
 packets](manual/06-networking.md#capturing-packets).

@@ -100,11 +100,15 @@ def run(name: str, plan: dict) -> int:
 def _wait(readers: list[subprocess.Popen], plan: dict) -> None:
     """Follow the capture until a bound trips or a reader exits.
 
-    The duration bound is RuntimeMaxSec on the unit, so it is not implemented
-    here. Size is: at link rate, time is not a size bound, and the filter-dump
-    path has no `-C` of its own — so poll st_size on whatever files exist.
+    The duration is ended here, so the run returns and the unit ends as a
+    success; RuntimeMaxSec, set later, ends it as a timeout and is only the
+    backstop. Size is polled too: at link rate, time is not a size bound, and
+    the filter-dump path has no `-C` of its own — so poll st_size on whatever
+    files exist.
     """
     max_size = plan.get("max_size_bytes") or 0
+    duration = plan.get("duration_sec") or 0
+    deadline = time.monotonic() + duration if duration else None
     paths = [p for p in (vantage_path(plan["write"], v, len(plan["vantages"])) for v in plan["vantages"])
              if p and p != "-"]
     while True:
@@ -116,9 +120,12 @@ def _wait(readers: list[subprocess.Popen], plan: dict) -> None:
             if total >= max_size:
                 log(f"  Size bound reached ({total} bytes); stopping.")
                 return
-        if not readers and not paths:
-            # A VM guest-side capture with no file to watch: nothing to poll,
-            # so wait for RuntimeMaxSec or an explicit stop.
+        if deadline is not None and time.monotonic() >= deadline:
+            log(f"  Duration reached ({duration}s); stopping.")
+            return
+        if not readers and not paths and deadline is None:
+            # A VM guest-side capture with no file to watch and no duration:
+            # nothing to poll, so wait for an explicit stop.
             signal.pause()
         time.sleep(1)
 

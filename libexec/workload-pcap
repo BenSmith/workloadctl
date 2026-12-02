@@ -6,8 +6,9 @@ Usage: workload-pcap run <name> <plan-json>
 
 Runs as the whole of a transient `workload-pcap-<name>.service`. That unit —
 not a try/finally in the CLI — is what guarantees teardown: it survives a
-dropped session, a `kill -9` of the CLI, and a reboot, and its RuntimeMaxSec is
-the capture's duration bound.
+dropped session, a `kill -9` of the CLI, and a reboot. This program ends the
+capture at its duration and exits 0; the unit's RuntimeMaxSec, set past that,
+is the backstop for a run that does not.
 
 The plan arrives as JSON rather than being re-derived here. If this program
 recomputed it from the config the two could disagree, and the contract of

@@ -70,8 +70,9 @@ def container_reader(name: str, plan: dict, path: str | None) -> subprocess.Pope
     interface = container_interface(pid)
     argv = ["nsenter", "-t", str(pid), "-n", "tcpdump", "-i", interface,
             "-s", str(plan["snaplen"][VANTAGE_GUEST]), "-U"]
-    if path:
-        argv += ["-w", path]
+    # -U flushes only a -w file; a decode to the unit's journal needs -l to
+    # arrive a line at a time (see tcpdump_argv).
+    argv += ["-w", path] if path else ["-l"]
     if plan.get("bpf"):
         argv += list(plan["bpf"])
     log(f"  {' '.join(argv)}")

@@ -21,7 +21,7 @@ from tests import load_script, splice
 
 from pcap import (
     CT_MARK_MASK, CT_MARK_TAG, CT_MARK_UID_MASK, DIRECTION_DEFAULT,
-    PCAP_INPUT_CHAIN, PCAP_OUTPUT_CHAIN, PCAP_UNIT_PREFIX,
+    PCAP_INPUT_CHAIN, PCAP_OUTPUT_CHAIN, PCAP_STOP_GRACE, PCAP_UNIT_PREFIX,
     QEMU_MAXLEN_UNLIMITED, SNAPLEN_DEFAULT, host_buffer_kib,
     VANTAGE_GUEST, VANTAGE_HOST, available_vantages, build_plan,
     filter_dump_object, parse_duration, parse_size, parse_snaplen,
@@ -375,6 +375,17 @@ class TestHostVantageRules(unittest.TestCase):
         argv = tcpdump_argv(10003, 1500)
         self.assertIn("nflog:1003", argv)
 
+    def test_a_decode_is_flushed_a_line_at_a_time(self):
+        """Without -w the decode goes through a pipe to the unit's journal,
+        which stdio buffers by the block: -U flushes only a -w file, so the
+        foreground follow would show nothing until the capture ended."""
+        self.assertIn("-l", tcpdump_argv(10003, 1500))
+
+    def test_a_file_capture_is_not_line_buffered(self):
+        argv = tcpdump_argv(10003, 1500, write="/var/tmp/fj.pcap")
+        self.assertNotIn("-l", argv)
+        self.assertIn("-U", argv)
+
     def test_the_reader_does_not_ask_tcpdump_for_pcapng(self):
         """tcpdump cannot write pcapng — `--pcap-ng` is not a tcpdump option
         at all (checked against 4.99.6). QEMU's filter-dump writes classic
@@ -625,9 +636,13 @@ class TestOwnership(unittest.TestCase):
         would let two captures double the rules and object ids."""
         self.assertEqual(pcap_unit_name("fj"), f"{PCAP_UNIT_PREFIX}fj.service")
 
-    def test_the_duration_bound_is_the_units_runtime_max(self):
+    def test_the_units_runtime_max_is_a_backstop_past_the_duration(self):
+        """The helper ends the capture at its duration and exits 0, so the
+        unit ends as a success. RuntimeMaxSec at the duration itself would
+        race that and end the unit as a timeout, a failure."""
         argv = systemd_run_argv("fj", ["run", "fj", "{}"], duration=300)
-        self.assertIn("--property=RuntimeMaxSec=300", argv)
+        self.assertIn(f"--property=RuntimeMaxSec={300 + PCAP_STOP_GRACE}", argv)
+        self.assertGreater(PCAP_STOP_GRACE, 0)
 
     def test_a_disabled_duration_sets_no_runtime_max(self):
         argv = systemd_run_argv("fj", ["run", "fj", "{}"], duration=0)
@@ -1116,6 +1131,73 @@ class TestPcapShift(unittest.TestCase):
             f.write(whole[:-4])
         self.assertEqual(pcap_shift_timestamps(self.src, self.dst, 1.0), 1)
         self.assertEqual(pcap_packet_count(self.dst), 1)
+
+
+class TestContainerReaderBuffering(unittest.TestCase):
+    """The container's guest vantage runs its own tcpdump, so it needs -l for
+    a decode as the host reader does."""
+
+    def _argv(self, path):
+        import pcap_container_tap
+        plan = {"snaplen": {VANTAGE_GUEST: 1500}, "bpf": []}
+        with mock.patch.object(pcap_container_tap, "container_netns_pid",
+                               return_value=4242), \
+             mock.patch.object(pcap_container_tap, "container_interface",
+                               return_value="eth0"), \
+             mock.patch.object(pcap_container_tap, "log"), \
+             mock.patch.object(pcap_container_tap.subprocess, "Popen") as popen:
+            pcap_container_tap.container_reader("fj", plan, path)
+        return popen.call_args[0][0]
+
+    def test_a_decode_is_flushed_a_line_at_a_time(self):
+        self.assertIn("-l", self._argv(None))
+
+    def test_a_file_capture_is_not_line_buffered(self):
+        argv = self._argv("/var/tmp/fj.pcap")
+        self.assertNotIn("-l", argv)
+        self.assertEqual(argv[argv.index("-w") + 1], "/var/tmp/fj.pcap")
+
+
+class TestTheHelperEndsAtTheDuration(unittest.TestCase):
+    """The helper's wait ends the capture at its duration, so the run returns
+    through its finally and the unit ends as a success, not a timeout."""
+
+    def _wait(self, plan, readers, clock):
+        import pcap_session
+        with mock.patch("pcap_session.time.monotonic", side_effect=clock), \
+             mock.patch("pcap_session.time.sleep") as sleep, \
+             mock.patch("pcap_session.signal.pause") as pause, \
+             mock.patch("pcap_session.log") as log:
+            pcap_session._wait(readers, plan)
+        return sleep, pause, log
+
+    def _plan(self, **overrides):
+        plan = {"vantages": ["host"], "write": None, "max_size_bytes": 0,
+                "duration_sec": 30}
+        plan.update(overrides)
+        return plan
+
+    def test_a_running_reader_is_left_at_the_duration(self):
+        reader = mock.Mock()
+        reader.poll.return_value = None
+        sleep, _, log = self._wait(self._plan(), [reader],
+                                   iter([0.0, 10.0, 29.0, 30.0]))
+        self.assertEqual(sleep.call_count, 2)
+        self.assertIn("Duration reached", log.call_args[0][0])
+
+    def test_no_duration_waits_for_a_reader_or_a_stop(self):
+        reader = mock.Mock()
+        reader.poll.side_effect = [None, None, 0]
+        sleep, _, _ = self._wait(self._plan(duration_sec=0), [reader],
+                                 iter([0.0]))
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_a_vm_guest_capture_with_a_duration_does_not_pause_forever(self):
+        """With no reader and no file there is nothing to poll, and a bare
+        signal.pause() would outlast the duration."""
+        _, pause, _ = self._wait(
+            self._plan(vantages=["guest"]), [], iter([0.0, 15.0, 30.0]))
+        pause.assert_not_called()
 
 
 class TestEntrypointWiring(unittest.TestCase):
