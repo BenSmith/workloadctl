@@ -229,14 +229,19 @@ def cmd_doctor(args, manager):
     warned_checks = [c for c in checks if c.get("warning")]
     warning_note = (f" ({warning_count_text(len(warned_checks))})"
                     if warned_checks else "")
+    # diagnose's config_current and units_current ask what `stale` and
+    # `other_build` do, and a failing one is in failing_checks already. The
+    # two count here only where diagnose did not ask, which it does not
+    # without the service file.
+    asked = {c["check"] for c in checks}
     problems = (
         len(gen_errors)
         + len(unit_problems)
         + len(failing_checks)
         + (1 if (drifted or drift_error) else 0)
         + (1 if health_problem else 0)
-        + (1 if stale else 0)
-        + (1 if other_build else 0)
+        + (1 if stale and "config_current" not in asked else 0)
+        + (1 if other_build and "units_current" not in asked else 0)
     )
     healthy = problems == 0
 
