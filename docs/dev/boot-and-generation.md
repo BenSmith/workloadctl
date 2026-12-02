@@ -197,7 +197,10 @@ trees in both directions, across every workload, to find stale files as well
 as changed ones. `RUN_TREE_SCANS` is its glob per kind, with `content` saying
 whether the kind is compared byte for byte or, for the wants link, by presence,
 and `name_filtered` saying whether `drift <name>` can scope it. The drop-in is
-keyed by UID, so it is always in scope.
+keyed by UID, not by name, so `drift <name>` keeps one only when its UID is
+the workload's user's, and none where the user does not exist. Before that
+every workload's drift held every drop-in, and one workload's refused TOML
+read as drift, and as stale units, in all of them.
 `TestRunTreeScansCoverRunFiles` in `tests/test_workload_run_files.py` holds the
 scans to the kinds the list produces.
 

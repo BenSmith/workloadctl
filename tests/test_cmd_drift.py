@@ -242,5 +242,33 @@ class OrphanDetectionTest(unittest.TestCase):
         self.assertNotIn("gone", out)
 
 
+    def test_a_named_drift_keeps_only_its_own_user_s_drop_in(self):
+        # Two workloads' user drop-ins differ from what is generated: `keep`'s
+        # (UID 10000) and another's (10002). drift keep reports its own and
+        # not the other's, which is keyed by a UID that is not keep's.
+        self._stage_keep()
+        for uid in (10000, 10002):
+            d = self.live / f"user@{uid}.service.d"
+            d.mkdir()
+            (d / "50-workload.conf").write_text("STALE\n")
+        with mock.patch.object(cmd_drift, "_workload_uid",
+                               lambda name: {"keep": 10000}.get(name)):
+            names = [f for f, _, _ in cmd_drift.collect_drift("keep")]
+            self.assertIn("user@10000.service.d/50-workload.conf", names)
+            self.assertNotIn("user@10002.service.d/50-workload.conf", names)
+            # With no workload named, every drop-in is compared.
+            names = [f for f, _, _ in cmd_drift.collect_drift(None)]
+            self.assertIn("user@10002.service.d/50-workload.conf", names)
+
+    def test_a_workload_with_no_user_has_no_drop_in(self):
+        # Never enabled, or purged: no UID, so no user drop-in is its.
+        self._stage_keep()
+        d = self.live / "user@10000.service.d"
+        d.mkdir()
+        (d / "50-workload.conf").write_text("STALE\n")
+        with mock.patch.object(cmd_drift, "_workload_uid", lambda name: None):
+            names = [f for f, _, _ in cmd_drift.collect_drift("keep")]
+        self.assertEqual(names, [])
+
 if __name__ == "__main__":
     unittest.main()
