@@ -501,6 +501,33 @@ class TestStartOutcomes(PcapTestCase):
         self.assertLess(fake.calls.index(self._follows(fake)[0]),
                         programs.index("systemd-run"))
 
+    def test_what_this_command_prints_is_flushed_before_the_follow_writes(self):
+        """The follow writes to the same stdout from another process; the
+        plan, and the line saying Ctrl-C stops it, buffered when stdout is a
+        pipe, came out after the capture had ended."""
+        order = []
+        flushed = []
+        fake = FakeRun(is_active=("inactive", "active", "inactive"))
+
+        def popen(*a, **k):
+            order.append(("popen", bool(flushed)))
+            return fake.popen(*a, **k)
+
+        def flush():
+            flushed.append(self.out.getvalue())
+
+        def sleep(_):
+            order.append(("sleep", "Following" in flushed[-1]))
+
+        with mock.patch.object(self.out, "flush", flush), \
+             mock.patch("cmd_pcap.subprocess.run", fake), \
+             mock.patch("cmd_pcap.subprocess.Popen", popen), \
+             mock.patch("cmd_pcap.time.sleep", sleep):
+            self.call(_start_capture, _args("fj"), vm_config())
+        self.assertEqual(order[0], ("popen", True))
+        self.assertIn(("sleep", True), order)
+        self.assertNotIn(("sleep", False), order)
+
     def test_the_follow_returns_when_the_unit_ends(self):
         """At its duration, size or packet count the unit ends by itself, and
         `journalctl -f` never would: the follow ends with the unit, not at a

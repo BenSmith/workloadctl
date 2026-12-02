@@ -218,6 +218,10 @@ def _start_capture(args, config) -> int:
 
     # In the foreground the follow starts before the unit, so the helper's
     # first lines (the rule it installs, the tcpdump it runs) are shown too.
+    # Flushed first: the follow writes to the same stdout from another
+    # process, and the plan above, buffered when stdout is a pipe, would
+    # come out after it.
+    sys.stdout.flush()
     follow = None if getattr(args, "detach", False) else _Follow(unit)
 
     helper_args = _helper_args(config, plan, args, bpf)
@@ -256,6 +260,7 @@ def _start_capture(args, config) -> int:
     # It returns when the unit ends: at the capture's duration, size or packet
     # count, or at Ctrl-C, which stops the unit.
     _say(args, f"Following {unit}. Ctrl-C stops it.")
+    sys.stdout.flush()
     try:
         while _unit_running(unit):
             time.sleep(_FOLLOW_POLL_SECONDS)

@@ -17,6 +17,7 @@ from pcap_container_tap import container_reader
 from pcap_host_tap import host_down, host_reader, host_up, report_completeness
 from pcap_vm_tap import (
     emit_probe, finalize_guest, guest_vm_down, guest_vm_up, qmp_command,
+    qmp_socket,
 )
 
 
@@ -35,11 +36,15 @@ def cleanup(name: str) -> int:
     host_down(uid)
     # The filter-dump object outlives its file, so drop it even when this run
     # never installed one — QEMU answers "object not found" and we move on.
-    try:
-        qmp_command(name, "object-del", {"id": filter_dump_id(0)})
-        log(f"  Removed {filter_dump_id(0)} from {name}")
-    except Exception:  # noqa: BLE001
-        pass
+    # Only where there is a monitor to ask: the connect retries a missing
+    # socket for its whole timeout, which held every container capture's
+    # unit (and the foreground CLI following it) 5s past its end.
+    if os.path.exists(qmp_socket(name)):
+        try:
+            qmp_command(name, "object-del", {"id": filter_dump_id(0)})
+            log(f"  Removed {filter_dump_id(0)} from {name}")
+        except Exception:  # noqa: BLE001
+            pass
     # A staged file still here means the capture process died without
     # finalizing — a kill -9, or an OOM kill. Say where it is rather than
     # delete it: the packets are real, the operator asked for them, and only

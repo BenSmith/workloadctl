@@ -1234,3 +1234,29 @@ class TestEntrypointWiring(unittest.TestCase):
             self.assertEqual(self.helper.main(["workload-pcap"]), 2)
             self.assertEqual(
                 self.helper.main(["workload-pcap", "run", "fj"]), 2)
+
+
+class TestCleanupAsksQemuOnlyWhereThereIsOne(unittest.TestCase):
+    """The cleanup's QMP connect retries a missing socket for its whole
+    timeout, so a container capture's unit ended 5s after its capture
+    (seen on tp, 2026-12-01)."""
+
+    def _cleanup(self, socket_exists):
+        import pcap_session
+        with mock.patch("pcap_session.pwd.getpwnam",
+                        return_value=mock.Mock(pw_uid=10001)), \
+             mock.patch("pcap_session.host_down"), \
+             mock.patch("pcap_session.qmp_command") as qmp, \
+             mock.patch("pcap_session.log"), \
+             mock.patch("pcap_session.os.path.exists",
+                        side_effect=lambda p: socket_exists and "qmp" in p):
+            self.assertEqual(pcap_session.cleanup("fj"), 0)
+        return qmp
+
+    def test_a_workload_with_no_monitor_is_not_asked(self):
+        self._cleanup(socket_exists=False).assert_not_called()
+
+    def test_a_vm_with_a_monitor_still_drops_the_object(self):
+        qmp = self._cleanup(socket_exists=True)
+        self.assertEqual(qmp.call_args[0][1], "object-del")
+
