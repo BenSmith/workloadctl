@@ -100,6 +100,15 @@ DISABLED_CONSEQUENCE_CHECKS = (
     "service_active",
 )
 
+# A check that folds only where the workload's directory is gone too. Plain
+# `disable` keeps the _wl- user, so on its own a missing user is a real finding
+# (the data left behind is owned by a UID nobody has), and it stays out of the
+# list above. `disable --purge` deletes the user and /var/lib/workloads/NAME
+# together, keeping the TOML: a purged (or never enabled) workload is listed,
+# disabled, with neither, and `enable` makes both. Without this every purged
+# workload read UNHEALTHY for the one thing purge does.
+PURGED_CONSEQUENCE_CHECKS = ("user_exists",)
+
 
 def warning_count_text(count: int) -> str:
     """`1 warning`, `2 warnings`, for the renderers of the checks a pass
@@ -124,10 +133,12 @@ def collapse_disabled_consequences(checks: list[dict], name: str) -> list[dict]:
     workload its passing form IS the absence. It cannot be here in its failing
     form, which _podman_read only emits when the workload is enabled.
     """
+    purged = not workload_root_dir(name).exists()
     folded = [
         c for c in checks
-        if c["check"] in DISABLED_CONSEQUENCE_CHECKS
-        and (not c["passed"] or c["check"] == "podman_session")
+        if (c["check"] in DISABLED_CONSEQUENCE_CHECKS
+            and (not c["passed"] or c["check"] == "podman_session"))
+        or (purged and c["check"] in PURGED_CONSEQUENCE_CHECKS and not c["passed"])
     ]
     if not folded:
         return checks

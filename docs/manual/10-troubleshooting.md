@@ -104,7 +104,11 @@ depend on them say the state is unknown or are left out.
 A disabled workload has, on purpose, no linger, no runtime directory and no
 running units. `diagnose` folds those expected absences into one passing
 line, `workload_disabled`, and goes on reporting what must stay right while
-the workload is off: its labels, its ID ranges and its volume paths. An
+the workload is off: its labels, its ID ranges and its volume paths. A
+missing user folds too, but only when the workload's `/var/lib/workloads`
+directory is gone as well, which is what `disable --purge` leaves (it keeps
+the TOML) and what a workload never enabled has; a user missing beside its
+data is reported. An
 enabled workload that is stopped (its service `inactive`, after `workloadctl
 stop`) folds its service and containers not running into one passing line,
 `workload_stopped`, in the same way: workloads that cannot run at the same

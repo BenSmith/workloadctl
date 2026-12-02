@@ -69,6 +69,29 @@ class CollapseUnitTests(unittest.TestCase):
         self.assertEqual(names, ["user_exists", "workload_disabled"])
         self.assertTrue(out[1]["passed"])
 
+    def test_a_purged_workload_s_missing_user_folds(self):
+        """disable --purge deletes the user and the workload's directory and
+        keeps the TOML; enable makes both again. With the directory gone too,
+        the missing user is purge's doing, not a fault."""
+        checks = [_entry("user_exists", False), _entry("linger_enabled", False)]
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                diagnose_battery, "workload_root_dir",
+                lambda name: Path(root) / name):
+            out = collapse_disabled_consequences(checks, "app")
+        self.assertEqual([c["check"] for c in out], ["workload_disabled"])
+        self.assertIn("user_exists", out[0]["message"])
+
+    def test_a_missing_user_with_its_data_still_there_survives(self):
+        """Plain disable keeps the user: one gone while the directory stays
+        leaves data owned by a UID nobody has, which is worth reading."""
+        checks = [_entry("user_exists", False), _entry("linger_enabled", False)]
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                diagnose_battery, "workload_root_dir",
+                lambda name: Path(root) / name):
+            (Path(root) / "app").mkdir()
+            out = collapse_disabled_consequences(checks, "app")
+        self.assertEqual([c["check"] for c in out], ["user_exists", "workload_disabled"])
+
     def test_the_fold_names_what_it_swallowed(self):
         """Otherwise it trades eight misleading findings for one opaque line."""
         checks = [_entry("linger_enabled", False), _entry("service_file", False)]
@@ -112,7 +135,10 @@ class CollapseUnitTests(unittest.TestCase):
                      "home_dir", "volume_paths", "mcs_labels", "user_exists")
         checks = [_entry(n, False) for n in survivors]
         checks.append(_entry("service_active", False))
-        out = collapse_disabled_consequences(checks, "app")
+        # Disabled, not purged: its directory is there.
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                diagnose_battery, "workload_root_dir", lambda name: Path(root)):
+            out = collapse_disabled_consequences(checks, "app")
         self.assertEqual([c["check"] for c in out],
                          list(survivors) + ["workload_disabled"])
 

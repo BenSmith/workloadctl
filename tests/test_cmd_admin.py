@@ -409,6 +409,13 @@ class DiagnoseTest(unittest.TestCase):
         )
         self.manager = mock.Mock()
         self.manager.user_exists.return_value = False
+        # Its directory is there: a user missing beside its data is a fault. With
+        # neither, it is what purge leaves, and the disabled fold takes it
+        # (test_diagnose_disabled_fold.py).
+        root = self.tmp / "root"
+        root.mkdir()
+        self.enterContext(mock.patch.object(
+            diagnose_battery, "workload_root_dir", lambda name: root))
         # All systemctl/loginctl probes report "not enabled / not active".
         self.enterContext(mock.patch.object(
             diagnose_battery.subprocess, "run",

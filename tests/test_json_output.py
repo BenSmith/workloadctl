@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import workload_lib
 import cmd_diagnose
+import diagnose_battery
 import cmd_validate
 import cmd_backup
 import cmd_cleanup
@@ -700,9 +701,14 @@ class TestDiagnoseJson(unittest.TestCase):
                     return _ok(stdout='inactive\n', returncode=3)
                 return _ok()
 
-            with patch.object(cmd_diagnose, 'require_root'):
-                with patch('subprocess.run', side_effect=fake_run):
-                    return _capture_json_exitok(lambda: cmd_diagnose.cmd_diagnose(args, m))
+            # Its directory is there, so the missing user is a fault, not what
+            # purge leaves (which the disabled fold takes).
+            with tempfile.TemporaryDirectory() as root, \
+                    patch.object(diagnose_battery, 'workload_root_dir',
+                                 lambda name: Path(root)), \
+                    patch.object(cmd_diagnose, 'require_root'), \
+                    patch('subprocess.run', side_effect=fake_run):
+                return _capture_json_exitok(lambda: cmd_diagnose.cmd_diagnose(args, m))
 
     def test_top_level_shape(self):
         data = self._run_no_user()
