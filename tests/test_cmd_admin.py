@@ -501,11 +501,13 @@ class DiagnoseVmScopeTest(unittest.TestCase):
         # The battery runs end to end and the checks past the ones under test
         # still shell out. Both doors get an answer this suite discards, and
         # neither can make a check appear or vanish.
+        # `failed`, not `inactive`: an enabled workload's `inactive` is folded
+        # into `workload_stopped` (test_diagnose_stopped_fold.py).
         self.enterContext(mock.patch.object(
             diagnose_battery.subprocess, "run",
             return_value=mock.Mock(returncode=1, stdout="", stderr="")))
         self.enterContext(mock.patch.object(
-            diagnose_battery, "service_active", return_value=(False, "inactive")))
+            diagnose_battery, "service_active", return_value=(False, "failed")))
 
     def _check_names(self, name):
         checks, _ = diagnose_battery.collect_diagnose_checks(

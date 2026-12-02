@@ -103,11 +103,13 @@ class PodmanUnavailableTests(unittest.TestCase):
             return_value=10099))
         # The rest of the battery still shells out. Both doors get an answer
         # this suite discards; neither can make a check appear or vanish.
+        # `failed`, not `inactive`: an enabled workload's `inactive` is folded
+        # into `workload_stopped` (test_diagnose_stopped_fold.py).
         self.enterContext(mock.patch.object(
             diagnose_battery.subprocess, "run",
             return_value=mock.Mock(returncode=1, stdout="", stderr="")))
         self.enterContext(mock.patch.object(
-            diagnose_battery, "service_active", return_value=(False, "inactive")))
+            diagnose_battery, "service_active", return_value=(False, "failed")))
         self.enterContext(mock.patch.object(
             diagnose_inspect, "service_active", return_value=(False, "inactive")))
         self.enterContext(mock.patch.object(

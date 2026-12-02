@@ -197,6 +197,10 @@ class BatteryIntegrationTests(unittest.TestCase):
         running and has no linger, no units and no service is broken, and each
         of those is separately actionable."""
         (self.tmp / "app" / workload_lib.ENABLED_MARKER_NAME).touch()
+        # `failed`, not `inactive`: an enabled workload that is only stopped
+        # has its own fold (test_diagnose_stopped_fold.py).
+        self.enterContext(mock.patch.object(
+            diagnose_battery, "service_active", return_value=(False, "failed")))
         checks, passed = self._collect()
         names = [c["check"] for c in checks]
         self.assertFalse(passed)

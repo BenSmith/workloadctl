@@ -147,6 +147,45 @@ def collapse_disabled_consequences(checks: list[dict], name: str) -> list[dict]:
     return kept
 
 
+def collapse_stopped_consequences(checks: list[dict], name: str) -> list[dict]:
+    """Fold an enabled workload's stopped service into one passing check.
+
+    Only ever called for an enabled workload whose service is `inactive`:
+    stopped with `workloadctl stop`, or not started yet. Workloads that cannot
+    run at the same time (two that each want the GPU) are stopped in turn, so
+    a stopped one is a state, not a fault, as a disabled one is. Its service
+    not active and its container(s) not running are that one fact; they fold
+    into a passing `workload_stopped` check, which names them. A service that
+    `failed`, or is active with no container, is not `inactive` and is never
+    folded. Everything else stays, the on-disk state above all: it is what the
+    next start builds on.
+    """
+    folded = [
+        c for c in checks
+        if not c["passed"]
+        and (c["check"] == "service_active"
+             or c["check"] == "container_running"
+             or c["check"].startswith("container_running["))
+    ]
+    if not folded:
+        return checks
+
+    folded_ids = {id(c) for c in folded}
+    kept = [c for c in checks if id(c) not in folded_ids]
+    names = ", ".join(c["check"] for c in folded)
+    summary = {
+        "check": "workload_stopped",
+        "passed": True,
+        "message": (
+            f"Workload is stopped (service inactive), so it is not running as "
+            f"expected — {len(folded)} checks folded into this one: {names}. "
+            f"Start it with: sudo workloadctl start {name}"
+        ),
+    }
+    kept.insert(checks.index(folded[0]), summary)
+    return kept
+
+
 class _PodmanReads:
     """Podman reads that must not abort the battery.
 
@@ -839,7 +878,8 @@ def _ca_trust_check(_check):
 
 
 def _service_state_checks(config, _check):
-    """Service enabled, service active."""
+    """Service enabled, service active. Returns the service's is-active
+    word, which the stopped fold reads."""
     result = subprocess.run(
         ["systemctl", "is-enabled", config.service_name],
         capture_output=True, text=True
@@ -859,6 +899,7 @@ def _service_state_checks(config, _check):
         # reading "Workload is disabled in config" could never be printed.
         _check("service_active", False, f"Service not active: {service_state}",
                fix=f"Check logs: sudo journalctl -u {config.service_name} -n 50")
+    return service_state
 
 
 def _container_running_checks(config, manager, _check, podman_read):
@@ -1079,7 +1120,7 @@ def collect_diagnose_checks(config, manager: WorkloadManager):
     if not config.is_vm:
         _ca_trust_check(_check)
 
-    _service_state_checks(config, _check)
+    service_state = _service_state_checks(config, _check)
 
     # A VM's liveness is the QEMU service's own state, already reported, and
     # `podman container inspect workload-<name>` under the VM's user would
@@ -1101,5 +1142,7 @@ def collect_diagnose_checks(config, manager: WorkloadManager):
 
     if not config.enabled:
         checks = collapse_disabled_consequences(checks, config.name)
+    elif service_state == "inactive":
+        checks = collapse_stopped_consequences(checks, config.name)
 
     return checks, all(c["passed"] for c in checks)

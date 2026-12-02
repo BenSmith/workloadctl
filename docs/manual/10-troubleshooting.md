@@ -104,7 +104,11 @@ depend on them say the state is unknown or are left out.
 A disabled workload has, on purpose, no linger, no runtime directory and no
 running units. `diagnose` folds those expected absences into one passing
 line, `workload_disabled`, and goes on reporting what must stay right while
-the workload is off: its labels, its ID ranges and its volume paths. A VM
+the workload is off: its labels, its ID ranges and its volume paths. An
+enabled workload that is stopped (its service `inactive`, after `workloadctl
+stop`) folds its service and containers not running into one passing line,
+`workload_stopped`, in the same way: workloads that cannot run at the same
+time are stopped in turn. A service that `failed` is not folded. A VM
 uses no subordinate IDs and no user manager, so its battery skips the
 checks that concern them and adds its own.
 
@@ -127,7 +131,7 @@ The checks, in the order they print:
 | `bundle_origin` | warns, and passes, when a bundle added with `workloadctl bundle add` now has a shipped bundle's name, so the shipped files it lacks fill in under it; remove it and add it again under another name | [Containers](04-containers.md#updating-and-removing) |
 | `vm_network`, `vm_egress`, `vm_confinement`, `vm_inspect`, `vm_resolve`, `container_resolve`, `container_resolver`, `internal_destinations`, `allow_drift`, `egress_drops`, `capture` | the network plane is not as the TOML says; `internal_destinations` fails when the internal-destination guard is not loaded, and warns when an `internal` name's addresses differ between the filter and the inspector; `egress_drops` fails when the workload's drops are not counted against it, and warns with what it was refused | [Networking](06-networking.md#is-it-in-force-diagnose), [VMs](#vms) |
 | `ca_trust_anchors` | a trust anchor on the host is not in its TLS bundle | [Images](#images) |
-| `service_enabled`, `service_active`, `container_running` | the workload is not running | [Starting](#starting) |
+| `service_enabled`, `service_active`, `container_running` | the workload is not running; for an enabled workload whose service is only stopped (`inactive`), these fold into a passing `workload_stopped` | [Starting](#starting) |
 | `recursive_readonly` | something under an `rro` volume is writable | [Container workloads](04-containers.md#read-only-all-the-way-down) |
 | `volume_paths`, `mcs_labels` | a volume path is missing, or files are not at the workload's SELinux level | [Permissions and ID maps](#permissions-and-id-maps) |
 | `share[...]` | a share the workload joins is undeclared, missing, or not at its own category | [Container workloads](04-containers.md#sharing-a-directory-between-workloads) |
