@@ -66,7 +66,10 @@ The report reads top to bottom:
 - **Drift** says whether the units in `/run/systemd/system` still match what
   the TOML would generate now.
 - **Health** says whether the service is active and its containers are
-  running.
+  running. A workload that is stopped (`inactive`), because it was disabled
+  or stopped, is shown as stopped and is not a problem: workloads that
+  cannot run at the same time are stopped in turn. A service that `failed`,
+  or one that is active while its containers are not running, is a problem.
 - **Egress (inspected)**, for a filtered workload, carries the inspector's
   counters. They are evidence, not a verdict: refusals are the filter
   working, so none of them count as a problem.

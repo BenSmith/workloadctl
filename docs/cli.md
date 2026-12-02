@@ -1067,7 +1067,8 @@ every unit's state with the last 15 journal lines of any that failed, is
 stuck starting or has restarted, the `diagnose` failures and warnings,
 drift, health and, for a filtered workload, the inspector's counters. The
 counters are evidence and never count as a problem, and neither does a
-warning: it is shown with its fix and counted (`Overall: HEALTHY (1
+stopped workload (`inactive`; `"stopped": true` under `health` in
+`--json`). Nor does a warning: it is shown with its fix and counted (`Overall: HEALTHY (1
 warning)`), but it does not change the exit status. It changes nothing. It
 exits 0 when it finds no problem and 1 when it finds one, including a TOML
 that cannot be loaded, which it explains in one line. A masked workload is

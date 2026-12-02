@@ -185,6 +185,14 @@ def cmd_doctor(args, manager):
         drift_error = str(e)
 
     liveness = get_substrate(config, manager).liveness()
+    # A stopped workload is a state, not a fault. Workloads that cannot run
+    # at the same time (two that each want the GPU) are stopped in turn, and a
+    # disabled one is stopped by definition. `inactive` is a service that
+    # stopped cleanly or never started; one that failed is `failed`, and an
+    # active service whose container is not running is not stopped either,
+    # so both still count.
+    stopped = liveness["service_state"] == "inactive"
+    health_problem = not liveness["healthy"] and not stopped
 
     # The inspector's figures. The reason they are collected
     # here rather than folded into `checks` is that they carry NO VERDICT and
@@ -226,7 +234,7 @@ def cmd_doctor(args, manager):
         + len(unit_problems)
         + len(failing_checks)
         + (1 if (drifted or drift_error) else 0)
-        + (0 if liveness["healthy"] else 1)
+        + (1 if health_problem else 0)
         + (1 if stale else 0)
         + (1 if other_build else 0)
     )
@@ -247,7 +255,7 @@ def cmd_doctor(args, manager):
             "units": unit_rows,
             "checks": checks,
             "drift": {"error": drift_error, "drifted_units": drifted},
-            "health": liveness,
+            "health": {**liveness, "stopped": stopped},
             "egress": egress,
             "overall": {"healthy": healthy, "problems": problems,
                         "warnings": len(warned_checks)},
@@ -317,6 +325,9 @@ def cmd_doctor(args, manager):
     print("Health")
     if liveness["healthy"]:
         print(f"  ✓ healthy ({liveness['service_state']})")
+    elif stopped:
+        why = "" if config.enabled else ", not enabled"
+        print(f"  · stopped (inactive{why})")
     else:
         detail = liveness["service_state"]
         if liveness.get("container_running") is False:

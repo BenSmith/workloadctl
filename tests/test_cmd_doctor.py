@@ -258,6 +258,55 @@ class DoctorReportTest(unittest.TestCase):
         self.assertIn("ERROR: Failed to enable linger", out)
         self.assertIn("Overall: UNHEALTHY", out)
 
+    STOPPED_LIVENESS = {"service_active": False, "service_state": "inactive",
+                        "container_running": False, "container_status": None,
+                        "healthy": False}
+
+    def _run_with_liveness(self, liveness, *, enabled=True, json_mode=False):
+        self.substrate.liveness.return_value = dict(liveness)
+        with mock.patch.object(cmd_doctor, "WorkloadConfig",
+                               lambda name: _fake_config(enabled=enabled)), \
+             mock.patch.object(cmd_doctor, "_unit_rows", lambda config: []):
+            return self._run(json_mode=json_mode)
+
+    def test_a_disabled_stopped_workload_is_healthy(self):
+        """Workloads that cannot run at the same time are stopped in turn, and
+        a disabled one is stopped by definition: counting it would mark every
+        such workload, and a report that always says UNHEALTHY stops being
+        read."""
+        code, out = self._run_with_liveness(self.STOPPED_LIVENESS, enabled=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("· stopped (inactive, not enabled)", out)
+        self.assertIn("Overall: HEALTHY", out)
+
+    def test_an_enabled_stopped_workload_is_healthy(self):
+        """`stop` on an enabled workload is as deliberate as `disable`."""
+        code, out = self._run_with_liveness(self.STOPPED_LIVENESS)
+        self.assertEqual(code, 0, out)
+        self.assertIn("· stopped (inactive)", out)
+
+    def test_a_failed_service_is_still_a_problem(self):
+        code, out = self._run_with_liveness(
+            dict(self.STOPPED_LIVENESS, service_state="failed"))
+        self.assertEqual(code, 1)
+        self.assertIn("✗ UNHEALTHY: failed", out)
+
+    def test_an_active_service_without_its_container_is_still_a_problem(self):
+        code, out = self._run_with_liveness(
+            dict(self.HEALTHY_LIVENESS, container_running=False, healthy=False))
+        self.assertEqual(code, 1)
+        self.assertIn("container not running", out)
+
+    def test_json_says_stopped_and_counts_no_problem(self):
+        import json as _json
+        code, out = self._run_with_liveness(
+            self.STOPPED_LIVENESS, enabled=False, json_mode=True)
+        data = _json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertTrue(data["health"]["stopped"])
+        self.assertFalse(data["health"]["healthy"])
+        self.assertEqual(data["overall"]["problems"], 0)
+
     def test_json_shape(self):
         with mock.patch.object(cmd_doctor, "_unit_rows", lambda config: []):
             code, out = self._run(json_mode=True)
