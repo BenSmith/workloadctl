@@ -278,9 +278,11 @@ restarts the workload but skips the rest of what `recreate` does; see
 [Applying a change](09-operating.md#applying-a-change).
 
 After a package upgrade, running workloads keep the units the previous
-version generated until they are recreated or the host reboots. `diagnose`
-reports this as `units_current`, and `sudo workloadctl recreate <name>`
-regenerates them and restarts the workload. See
+version generated until they are recreated or the host reboots. Where the
+new version generates them differently, `diagnose` fails `units_current`,
+and `sudo workloadctl recreate <name>` regenerates them and restarts the
+workload. Where it would write the same units, only the stamp differs, so
+`units_current` passes and says so: recreating would change nothing else. See
 [Upgrading](02-installing.md#upgrading).
 
 ### Something the setup script installed is failing

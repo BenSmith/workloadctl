@@ -892,6 +892,8 @@ class DiagnoseUserExistsTest(unittest.TestCase):
         self.enterContext(mock.patch.object(
             diagnose_battery, "units_from_other_build",
             lambda name: "0.1.0-1.20250101000000"))
+        self.enterContext(mock.patch.object(
+            diagnose_battery, "units_differ_from_this_build", lambda name: True))
         code, out = self._run(json_mode=True)
         data = json.loads(out)
         check = next(c for c in data["checks"] if c["check"] == "units_current")
@@ -904,6 +906,28 @@ class DiagnoseUserExistsTest(unittest.TestCase):
             "config_current must stay green — the mtime check cannot see a "
             "build change, which is the whole reason units_current exists",
         )
+
+    def _units_current_of_another_build(self, differs):
+        self.enterContext(mock.patch.object(
+            diagnose_battery, "units_from_other_build",
+            lambda name: "0.1.0-1.20250101000000"))
+        self.enterContext(mock.patch.object(
+            diagnose_battery, "units_differ_from_this_build", lambda name: differs))
+        _, out = self._run(json_mode=True)
+        return next(c for c in json.loads(out)["checks"]
+                    if c["check"] == "units_current")
+
+    def test_units_another_build_wrote_the_same_pass(self):
+        """A rebuild, or a build that changed nothing the generator writes:
+        recreating them would change only the stamp."""
+        check = self._units_current_of_another_build(False)
+        self.assertTrue(check["passed"])
+        self.assertNotIn("warning", check)
+        self.assertIn("generates the same units", check["message"])
+
+    def test_units_of_another_build_fail_where_drift_cannot_tell(self):
+        check = self._units_current_of_another_build(None)
+        self.assertFalse(check["passed"])
 
     def test_disabled_workload_gets_the_fold_not_a_service_active_failure(self):
         """Supersedes an earlier test that pinned service_active's "Workload is

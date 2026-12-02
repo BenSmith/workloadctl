@@ -249,6 +249,21 @@ def collect_policy_drift(workload_name=None) -> list:
             diffs.append((f"{name}/{INSPECT_POLICY_FILE}", live_text, gen_text))
     return diffs
 
+def units_differ_from_this_build(name: str) -> bool | None:
+    """Whether a workload's live units differ from what this build
+    generates for its TOML, the provenance stamp aside: False where only
+    the stamp differs, None where the generator could not be run.
+
+    For units another build stamped. A rebuild, or a build that changed
+    nothing the generator writes, leaves the units as this build would
+    write them, and recreating them changes only the stamp.
+    """
+    try:
+        return bool(collect_drift(name))
+    except RuntimeError:
+        return None
+
+
 def cmd_drift(args, manager):
     """Show diff between TOML-generated units and running units.
 
