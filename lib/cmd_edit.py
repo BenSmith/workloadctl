@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,11 @@ def _ask_yes_no(prompt: str) -> bool:
     except EOFError:
         print()
         return False
+
+
+def _exit_on_signal(signum, _frame):
+    """Exit as the signal would have, 128 + its number, but through atexit."""
+    sys.exit(128 + signum)
 
 
 def _validate_control_file_name(rel: str) -> None:
@@ -252,6 +258,12 @@ def cmd_edit(args, manager: WorkloadManager):
     # that leaks it — an editor killed by a signal, a failed apply step — leaves
     # a stray file in /etc that nothing else will ever clean up.
     atexit.register(lambda: backup_path.unlink(missing_ok=True))
+    # atexit runs on an exit and an exception, not on a signal's default
+    # action: a terminal closed under the editor (SIGHUP) or a stop (SIGTERM)
+    # would end the process with the backup still in /etc, where `info
+    # --files` lists it as a control file. Exiting on them runs atexit.
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, _exit_on_signal)
 
     # Open editor
     editor_argv = _editor_argv()

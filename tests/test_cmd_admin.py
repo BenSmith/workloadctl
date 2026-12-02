@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import tomllib
 import types
@@ -1092,6 +1093,9 @@ class EditRestoreTest(unittest.TestCase):
         self.config = self.wl / "workload.toml"
         self.config.write_text(self.ORIGINAL)
         self.enterContext(mock.patch.object(cmd_edit, "require_root", lambda: None))
+        # cmd_edit exits on SIGHUP and SIGTERM; in-process, that would be the
+        # test runner's handler. EditSignalTest covers it in a process of its own.
+        self.enterContext(mock.patch.object(cmd_edit.signal, "signal"))
         self.manager = mock.Mock()
 
     def _run(self, new_text, *, answer="y", passed=False):
@@ -1157,6 +1161,52 @@ class EditRestoreTest(unittest.TestCase):
             self._run("[workload]\nbroken\n")
         self.assertIn("[workload]\nbroken\n", seen)
         self.assertEqual(self.config.read_text(), self.ORIGINAL)
+
+
+class EditSignalTest(unittest.TestCase):
+    """A signal during the edit does not leave the backup in /etc.
+
+    A terminal closed under the editor sends SIGHUP, whose default action ends
+    the process without running atexit, and the backup then stays beside the
+    config, where `info --files` lists it as a control file. This runs
+    cmd_edit in a child that a real signal reaches mid-edit.
+    """
+
+    CHILD = (
+        "import argparse, sys\n"
+        "from pathlib import Path\n"
+        "from unittest import mock\n"
+        "import cmd_edit, workload_lib\n"
+        "with mock.patch.object(workload_lib, 'WORKLOAD_CONFIG_DIR', Path(sys.argv[1])), \\\n"
+        "     mock.patch.object(cmd_edit, 'require_root', lambda: None):\n"
+        "    cmd_edit.cmd_edit(argparse.Namespace(workload='app', file=None, yes=False),\n"
+        "                      mock.Mock())\n"
+    )
+
+    def _edit_signalled(self, signum):
+        from tests import script_env
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "app").mkdir()
+        (tmp / "app" / "workload.toml").write_text(EditRestoreTest.ORIGINAL)
+        # The editor signals its parent, the edit, and waits to be killed.
+        # Its sleep holds no pipe of ours, so an edit the signal killed outright
+        # fails on its status here rather than on the timeout.
+        editor = f"sh -c 'kill -{signum} $PPID; exec sleep 30 >/dev/null 2>&1' sh"
+        result = subprocess.run(
+            [sys.executable, "-c", self.CHILD, str(tmp)],
+            env=script_env(EDITOR=editor), capture_output=True, text=True,
+            timeout=20)
+        return result, sorted(p.name for p in (tmp / "app").iterdir())
+
+    def test_a_hangup_removes_the_backup(self):
+        result, names = self._edit_signalled("HUP")
+        self.assertEqual(result.returncode, 128 + 1, result.stderr)
+        self.assertEqual(names, ["workload.toml"])
+
+    def test_a_term_removes_the_backup(self):
+        result, names = self._edit_signalled("TERM")
+        self.assertEqual(result.returncode, 128 + 15, result.stderr)
+        self.assertEqual(names, ["workload.toml"])
 
 
 class EditControlFileTest(unittest.TestCase):
