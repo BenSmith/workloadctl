@@ -94,7 +94,22 @@ def _multi_container_health(config, manager, only_container):
     if only_container is not None:
         rows = [r for r in rows if r["container"] == only_container]
 
-    all_healthy = all(r["healthy"] for r in rows)
+    # The workload's own checks, as every other report has them: the
+    # containers' rows say nothing of the service or the user.
+    svc_active, svc_state = service_active(config.service_name)
+    service_state = svc_state or "unknown"
+    user_exists = manager.user_exists(config)
+    checks = [
+        {"check": "service_status", "healthy": svc_active,
+         "message": "Service active and running" if svc_active
+                    else f"Service {service_state}",
+         "details": {"state": service_state}},
+        {"check": "user_exists", "healthy": user_exists,
+         "message": f"User {config.username} exists" if user_exists
+                    else f"User {config.username} does not exist"},
+    ]
+    all_healthy = (svc_active and user_exists
+                   and all(r["healthy"] for r in rows))
     containers = [{
         "container": r["container"],
         "healthy": r["healthy"],
@@ -103,7 +118,8 @@ def _multi_container_health(config, manager, only_container):
     } for r in rows]
     return {
         "workload": config.name,
-        "overall": "HEALTHY" if all_healthy else "UNHEALTHY",
+        "failed": not all_healthy,
+        "checks": checks,
         "containers": containers,
     }, all_healthy
 
@@ -124,7 +140,7 @@ def health_report(config, manager, only_container=None):
         all_healthy = svc_active and user_exists
         health_data: dict[str, Any] = {
             "workload": config.name,
-            "overall": "HEALTHY" if all_healthy else "UNHEALTHY",
+            "failed": not all_healthy,
             "checks": [
                 {
                     "check": "service_status",
@@ -147,7 +163,7 @@ def health_report(config, manager, only_container=None):
 
     health_data = {
         "workload": config.name,
-        "overall": "UNKNOWN",
+        "failed": False,
         "checks": []
     }
 
@@ -309,18 +325,17 @@ def health_report(config, manager, only_container=None):
                 "details": {"active_since": active_since}
             })
 
-    health_data["overall"] = "HEALTHY" if all_healthy else "UNHEALTHY"
+    health_data["failed"] = not all_healthy
     return health_data, all_healthy
 
 
 def failing_checks(data) -> list[str]:
     """The messages of a report's failed checks, or its unhealthy
     containers for a multi-container workload."""
-    if "containers" in data:
-        return [f"{c['container']}: service {c['service_state']}, "
-                f"{'running' if c['running'] else 'not running'}"
-                for c in data["containers"] if not c["healthy"]]
-    return [c["message"] for c in data["checks"] if not c["healthy"]]
+    return ([c["message"] for c in data["checks"] if not c["healthy"]]
+            + [f"{c['container']}: service {c['service_state']}, "
+               f"{'running' if c['running'] else 'not running'}"
+               for c in data.get("containers", ()) if not c["healthy"]])
 
 
 def cmd_health(args, manager: WorkloadManager):
@@ -332,8 +347,11 @@ def cmd_health(args, manager: WorkloadManager):
         print(json.dumps(data, indent=2))
         sys.exit(0 if all_healthy else 1)
     print(f"Workload: {data['workload']}")
-    print(f"Overall: {data['overall']}")
+    print(f"Overall: {'UNHEALTHY' if data['failed'] else 'HEALTHY'}")
     print()
+    for check in data["checks"] if "containers" in data else ():
+        symbol = "✓" if check["healthy"] else "✗"
+        print(f"{symbol} {check['message']}")
     if "containers" in data:
         for c in data["containers"]:
             symbol = "✓" if c["healthy"] else "✗"

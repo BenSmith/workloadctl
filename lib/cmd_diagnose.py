@@ -35,7 +35,7 @@ def cmd_diagnose(args, manager: WorkloadManager):
     if args.json:
         print(json.dumps({
             "workload": config.name,
-            "passed": passed,
+            "failed": not passed,
             "checks_passed": checks_passed,
             "checks_total": checks_total,
             "checks_warned": len(warned),

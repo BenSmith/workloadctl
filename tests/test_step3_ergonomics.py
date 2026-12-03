@@ -110,9 +110,9 @@ class TestControlFilesView(Step3Base):
         cfg = self._config("solo")
         files = {f["file"]: f for f in cmd_info._collect_control_files(cfg)}
         self.assertEqual(set(files), {"build.sh", "Containerfile", "policy.cil"})
-        self.assertEqual(files["build.sh"]["source"], "usr")
+        self.assertEqual(files["build.sh"]["source"], "shipped")
         self.assertTrue(files["build.sh"]["exists"])
-        self.assertEqual(files["policy.cil"]["source"], "etc")
+        self.assertEqual(files["policy.cil"]["source"], "override")
         self.assertTrue(files["policy.cil"]["path"].startswith(str(self.etc)))
 
     def test_excludes_workload_toml(self):
@@ -126,7 +126,7 @@ class TestControlFilesView(Step3Base):
         cfg = self._config("solo", extra='\n[host]\nsetup = "setup.sh"\n')
         files = {f["file"]: f for f in cmd_info._collect_control_files(cfg)}
         self.assertIn("setup.sh", files)
-        self.assertEqual(files["setup.sh"]["source"], "usr")
+        self.assertEqual(files["setup.sh"]["source"], "shipped")
         self.assertFalse(files["setup.sh"]["exists"])
 
     def test_absolute_setup_not_listed(self):
@@ -138,7 +138,7 @@ class TestControlFilesView(Step3Base):
         self._ship("src-bundle", "build.sh")
         cfg = self._config("copy", bundle="src-bundle")
         files = {f["file"]: f for f in cmd_info._collect_control_files(cfg)}
-        self.assertEqual(files["build.sh"]["source"], "usr")
+        self.assertEqual(files["build.sh"]["source"], "shipped")
         self.assertTrue(files["build.sh"]["path"].startswith(str(self.usr / "src-bundle")))
 
     def test_nested_control_files_listed(self):
@@ -150,7 +150,7 @@ class TestControlFilesView(Step3Base):
         cfg = self._config("solo")
         files = {f["file"]: f for f in cmd_info._collect_control_files(cfg)}
         self.assertIn("rootfs/extra.conf", files)
-        self.assertEqual(files["rootfs/extra.conf"]["source"], "usr")
+        self.assertEqual(files["rootfs/extra.conf"]["source"], "shipped")
         self.assertTrue(files["rootfs/extra.conf"]["exists"])
 
     def test_local_layer_files_listed_and_labelled(self):

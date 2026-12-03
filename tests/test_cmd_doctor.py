@@ -185,7 +185,7 @@ class DoctorReportTest(unittest.TestCase):
              mock.patch.object(cmd_doctor, "collect_drift", lambda name: list(drift)):
             code, out = self._run_with_checks(checks, json_mode=True)
         self.assertEqual(code, 1)
-        return json.loads(out)["overall"]["problems"]
+        return json.loads(out)["problems"]
 
     def test_units_of_another_build_are_one_problem_where_diagnose_says_so_too(self):
         """diagnose's units_current asks what doctor's other_build does: on
@@ -282,16 +282,16 @@ class DoctorReportTest(unittest.TestCase):
         code, out = self._run_with_checks([passing, WARN], json_mode=True)
         data = json.loads(out)
         self.assertEqual(code, 0)
-        self.assertEqual(data["overall"],
-                         {"healthy": True, "problems": 0, "warnings": 1})
+        self.assertEqual({k: data[k] for k in ("failed", "problems", "warnings")},
+                         {"failed": False, "problems": 0, "warnings": 1})
         self.assertEqual(data["checks"], [passing, WARN])
 
     def test_json_overall_counts_zero_when_nothing_warns(self):
         code, out = self._run_with_checks([FAIL], json_mode=True)
         data = json.loads(out)
         self.assertEqual(code, 1)
-        self.assertEqual(data["overall"],
-                         {"healthy": False, "problems": 1, "warnings": 0})
+        self.assertEqual({k: data[k] for k in ("failed", "problems", "warnings")},
+                         {"failed": True, "problems": 1, "warnings": 0})
 
     def test_failed_unit_surfaces_tail_and_exits_1(self):
         # The broken-ExecStartPre shape: workload-ensure-user failed, so the
@@ -357,7 +357,7 @@ class DoctorReportTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(data["health"]["stopped"])
         self.assertFalse(data["health"]["healthy"])
-        self.assertEqual(data["overall"]["problems"], 0)
+        self.assertEqual(data["problems"], 0)
 
     def test_json_shape(self):
         with mock.patch.object(cmd_doctor, "_unit_rows", lambda config: []):
@@ -366,9 +366,10 @@ class DoctorReportTest(unittest.TestCase):
         import json as _json
         data = _json.loads(out)
         self.assertEqual(data["workload"], "app")
-        for key in ("generator", "units", "checks", "drift", "health", "overall"):
+        for key in ("generator", "units", "checks", "drift", "health", "failed",
+                    "problems", "warnings"):
             self.assertIn(key, data)
-        self.assertTrue(data["overall"]["healthy"])
+        self.assertFalse(data["failed"])
 
     def test_egress_block_gated_on_substrate_uses_inspect(self):
         """The default `mock.Mock()` substrate used by every other
@@ -481,14 +482,13 @@ class UnloadableConfigTest(unittest.TestCase):
         self.assertIn("must match directory", err)
         self.assertNotIn("Traceback", err)
 
-    def test_unloadable_config_json_mode_stays_json(self):
+    def test_unloadable_config_json_mode_prints_nothing_on_stdout(self):
+        """doctor could not run, so stdout is empty and stderr says why, as
+        moathut's commands do."""
         code, out, err = self._run_with_load_error(
             ValueError("bad toml"), json_mode=True)
-        self.assertEqual(code, 1)
-        payload = json.loads(out)
-        self.assertEqual(payload["workload"], "app")
-        self.assertFalse(payload["passed"])
-        self.assertIn("bad toml", payload["error"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("bad toml", err)
 
     def test_masked_still_wins_over_the_generic_path(self):
         """WorkloadMasked must keep its own exit-0 branch.

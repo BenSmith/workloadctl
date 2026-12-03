@@ -118,7 +118,7 @@ class DiagnoseWarningTest(unittest.TestCase):
         code, out = self._run([PASS, WARN], json_mode=True)
         data = json.loads(out)
         self.assertEqual(code, 0)
-        self.assertTrue(data["passed"])
+        self.assertFalse(data["failed"])
         self.assertEqual(data["checks_warned"], 1)
         self.assertEqual(data["checks_passed"], 2)
         self.assertEqual(data["checks_total"], 2)
@@ -135,7 +135,7 @@ class DiagnoseWarningTest(unittest.TestCase):
         code, out = self._run([WARN, FAIL], json_mode=True)
         data = json.loads(out)
         self.assertEqual(code, 1)
-        self.assertFalse(data["passed"])
+        self.assertTrue(data["failed"])
         self.assertEqual(data["checks_warned"], 1)
 
 

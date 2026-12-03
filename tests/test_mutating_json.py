@@ -134,7 +134,7 @@ class UpdateJsonTest(unittest.TestCase):
         ]
         payload, _mode, code = self._run_all(configs)
         self.assertIsNone(code)
-        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["failed"])
         self.assertEqual(payload["command"], "update")
         self.assertEqual(
             [(r["workload"], r["result"]) for r in payload["workloads"]],
@@ -163,14 +163,14 @@ class UpdateJsonTest(unittest.TestCase):
         self.assertNotIn("Updating", mode.out.getvalue())
         json.loads(mode.out.getvalue())   # parses cleanly, start to finish
 
-    def test_failed_workload_marks_document_not_ok_and_exits_1(self):
+    def test_failed_workload_marks_the_document_failed_and_exits_1(self):
         configs = [
             _FakeConfig("a", _FakeSub(result=("a", {}))),
             _FakeConfig("bad", _FakeSub(raises=ProvisionFailed("pull failed for x"))),
         ]
         payload, _mode, code = self._run_all(configs)
         self.assertEqual(code, 1)
-        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["failed"])
         bad = payload["workloads"][1]
         self.assertEqual(bad["result"], "failed")
         self.assertEqual(bad["reason"], "pull failed for x")
@@ -182,7 +182,7 @@ class UpdateJsonTest(unittest.TestCase):
             configs, verify={"a": {"verify": "crashed", "rolled_back": True}})
         # A rollback is a handled outcome, not a failed command.
         self.assertIsNone(code)
-        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["failed"])
         row = payload["workloads"][0]
         self.assertEqual(row["result"], "rolled-back")
         self.assertEqual(row["verify"], "crashed")

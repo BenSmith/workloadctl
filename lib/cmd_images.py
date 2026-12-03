@@ -54,7 +54,8 @@ def cmd_images(args, manager: WorkloadManager):
             print("No images to prune")
     else:
         # List images
-        configs = manager.get_all_configs()
+        unreadable: list = []
+        configs = manager.get_all_configs(unreadable=unreadable)
         images_data: list[dict[str, Any]] = []
 
         for config in configs:
@@ -85,10 +86,19 @@ def cmd_images(args, manager: WorkloadManager):
                             "created": created_unix(info.get("Created"))
                         })
             except PodmanError as e:
-                warn(f"{config.name}: cannot read its images: {e.stderr.strip()}")
+                why = e.stderr.strip()
+                unreadable.append((config.name, f"cannot read its images: {why}"))
+                if not args.json:
+                    warn(f"{config.name}: cannot read its images: {why}")
 
         if args.json:
-            print(json.dumps({"images": images_data, "total": len(images_data)}, indent=2))
+            # What could not be read is listed, as list --json lists it,
+            # not left to a line on stderr.
+            print(json.dumps({"images": images_data, "total": len(images_data),
+                              "unreadable": [
+                                  {"workload": n, "error": why}
+                                  for n, why in sorted(unreadable)]},
+                             indent=2))
             return
 
         # Human-readable output

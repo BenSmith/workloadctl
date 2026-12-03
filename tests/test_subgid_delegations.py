@@ -218,7 +218,7 @@ class ValidateSubgidTest(unittest.TestCase):
         self.assertIs(c["passed"], False)
         self.assertIn("105 (render)", c["message"])
         self.assertEqual(res["errors"], 0)
-        self.assertTrue(res["passed"])
+        self.assertFalse(res["failed"])
 
     def test_stale_line_warns(self):
         res = self._validate(
@@ -226,7 +226,7 @@ class ValidateSubgidTest(unittest.TestCase):
         c = self._finding(res)
         self.assertEqual(c["severity"], "warning")
         self.assertIn("966", c["message"])
-        self.assertTrue(res["passed"])
+        self.assertFalse(res["failed"])
 
     def test_matching_lines_report_nothing(self):
         res = self._validate(

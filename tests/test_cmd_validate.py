@@ -3,7 +3,7 @@
 
 validate_single's per-check logic is covered in test_cmd_admin.py /
 test_json_output.py. This pins the dispatcher around it: the --all rollup
-(all_passed reflects the worst single result), the json-vs-text branch, the
+(failed reflects the worst single result), the json-vs-text branch, the
 exit codes, and the single-workload "name required" guard. validate_single
 itself is stubbed so each test controls pass/fail directly.
 """
@@ -40,7 +40,7 @@ class ValidateDispatchTest(unittest.TestCase):
         def fake_validate(config, manager, json_mode=False):
             name = getattr(config, "name", config)
             passed = self.verdicts.get(name, True)
-            return {"workload": name, "passed": passed, "checks": []}
+            return {"workload": name, "failed": not passed, "checks": []}
 
         self.enterContext(mock.patch.object(cmd_validate, "validate_single", fake_validate))
         self.enterContext(mock.patch.object(
@@ -84,9 +84,49 @@ class ValidateDispatchTest(unittest.TestCase):
         self.assertEqual(code, 1)
         doc = json.loads(self._out)
         self.assertEqual([r["workload"] for r in doc["validation_results"]], ["a", "b"])
-        self.assertFalse(doc["all_passed"])
+        self.assertTrue(doc["failed"])
+
+    def test_all_lists_a_toml_that_will_not_load_as_a_failed_result(self):
+        def configs(unreadable=None):
+            unreadable.append(("bad", "Invalid TOML"))
+            return [argparse.Namespace(name="a")]
+        self.manager.get_all_configs.side_effect = configs
+        code = self._run(all=True, json=True)
+        self.assertEqual(code, 1)
+        doc = json.loads(self._out)
+        bad = doc["validation_results"][1]
+        self.assertEqual((bad["workload"], bad["failed"], bad["errors"]),
+                         ("bad", True, 1))
+        self.assertEqual(bad["checks"][0]["check"], "config_load")
 
     # --- single workload ---------------------------------------------------
+
+    def test_single_json_of_a_toml_that_will_not_load_is_a_failed_result(self):
+        def refuse(name):
+            raise ValueError("Invalid TOML")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "web").mkdir()
+            (Path(tmp) / "web" / "workload.toml").write_text("[")
+            with mock.patch.object(cmd_validate, "WorkloadConfig", refuse), \
+                    mock.patch.object(cmd_validate, "workload_config_path",
+                                      lambda n: Path(tmp) / n / "workload.toml"):
+                code = self._run(workload="web", json=True)
+        self.assertEqual(code, 1)
+        doc = json.loads(self._out)
+        self.assertTrue(doc["failed"])
+        self.assertIn("Invalid TOML", doc["checks"][0]["message"])
+
+    def test_single_json_of_no_such_workload_prints_nothing_on_stdout(self):
+        def refuse(name):
+            raise FileNotFoundError("no such workload")
+        with mock.patch.object(cmd_validate, "WorkloadConfig", refuse), \
+                mock.patch.object(cmd_validate, "workload_config_path",
+                                  lambda n: Path("/nonexistent") / n):
+            code = self._run(workload="nosuch", json=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(self._out, "")
+        self.assertIn("no such workload", self._err)
+
 
     def test_single_requires_name(self):
         code = self._run(all=False, workload=None)
@@ -107,7 +147,7 @@ class ValidateDispatchTest(unittest.TestCase):
         self.assertEqual(code, 0)
         doc = json.loads(self._out)
         self.assertEqual(doc["workload"], "web")
-        self.assertTrue(doc["passed"])
+        self.assertFalse(doc["failed"])
 
 
 class ValidateSingleCredentialsTest(unittest.TestCase):
@@ -153,7 +193,7 @@ class ValidateSingleCredentialsTest(unittest.TestCase):
         self.assertEqual(len(creds), 1)
         self.assertTrue(creds[0]["passed"])
         self.assertIn("dbpass", creds[0]["message"])
-        self.assertTrue(result["passed"])
+        self.assertFalse(result["failed"])
         self.assertEqual(result["errors"], 0)
 
     def test_missing_ref_errors(self):
@@ -166,7 +206,7 @@ class ValidateSingleCredentialsTest(unittest.TestCase):
         creds = [c for c in result["checks"] if c["check"] == "credentials"]
         self.assertTrue(creds and not creds[0]["passed"])
         self.assertIn("dbpass", creds[0]["message"])
-        self.assertFalse(result["passed"])
+        self.assertTrue(result["failed"])
         self.assertGreaterEqual(result["errors"], 1)
 
     def test_permission_error_warns_not_errors(self):
@@ -186,7 +226,7 @@ class ValidateSingleCredentialsTest(unittest.TestCase):
         self.assertEqual(len(creds), 1)
         self.assertEqual(creds[0]["severity"], "warning")
         self.assertTrue(creds[0]["passed"])
-        self.assertTrue(result["passed"])
+        self.assertFalse(result["failed"])
         self.assertEqual(result["errors"], 0)
         self.assertGreaterEqual(result["warnings"], 1)
 
@@ -396,7 +436,7 @@ class ValidateSingleBuildTest(unittest.TestCase):
         bad = self._checks(result, "build_containerfile")
         self.assertEqual(len(bad), 1)
         self.assertIn("(a)", bad[0]["message"])
-        self.assertFalse(result["passed"])
+        self.assertTrue(result["failed"])
         # No misleading ok-summary alongside the error.
         self.assertEqual(self._checks(result, "build"), [])
 
@@ -414,7 +454,7 @@ class ValidateSingleBuildTest(unittest.TestCase):
         conflict = self._checks(result, "build_conflict")
         self.assertEqual(len(conflict), 1)
         self.assertIn("shared", conflict[0]["message"])
-        self.assertFalse(result["passed"])
+        self.assertTrue(result["failed"])
 
     def test_nameless_container_does_not_crash_linter(self):
         result = self._validate(
@@ -427,7 +467,7 @@ class ValidateSingleBuildTest(unittest.TestCase):
         bad = self._checks(result, "build_containerfile")
         self.assertEqual(len(bad), 1)
         self.assertIn("containers[0]", bad[0]["message"])
-        self.assertFalse(result["passed"])
+        self.assertTrue(result["failed"])
 
 
 if __name__ == "__main__":

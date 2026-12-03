@@ -126,8 +126,8 @@ with one result document:
 }
 ```
 
-`ok` agrees with the exit status. A command that fails before it can report
-still prints a document, with `ok` set to false and an `error` string. The
+`failed` agrees with the exit status. A command that fails before it can
+report prints nothing on stdout and says why on stderr. The
 `--json` of a read command such as `list` or `doctor` is different: it prints
 that command's own report as JSON. [The CLI
 reference](../cli.md#the-result-object) lists the `result` values and each

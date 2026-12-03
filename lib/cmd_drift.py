@@ -440,7 +440,7 @@ def cmd_drift(args, manager):
                  "diff": "".join(_render(fname, live_text, gen_text))}
                 for fname, live_text, gen_text in policy_diffs]
         print(json.dumps({
-            "drifted": bool(out or docs or refused),
+            "failed": bool(out or docs or refused),
             "units": out,
             "documents": docs,
             # Whether every policy document was compared; false without root.

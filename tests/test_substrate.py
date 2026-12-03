@@ -961,7 +961,7 @@ class TestCmdDrift(unittest.TestCase):
                         cmd_drift.cmd_drift(args, None)
             self.assertEqual(cm.exception.code, 1)
             data = json.loads(buf.getvalue())
-            self.assertTrue(data['drifted'])
+            self.assertTrue(data['failed'])
             self.assertEqual(len(data['units']), 1)
             self.assertEqual(data['units'][0]['unit'], 'workload-foo.service')
 
@@ -988,7 +988,7 @@ class TestCmdDrift(unittest.TestCase):
                         cmd_drift.cmd_drift(args, None)
             self.assertEqual(cm.exception.code, 1)
             data = json.loads(buf.getvalue())
-            self.assertTrue(data['drifted'])
+            self.assertTrue(data['failed'])
             self.assertEqual(data['units'][0]['unit'], 'workload-orphan.service')
 
     def test_drift_workload_filter(self):
@@ -1022,7 +1022,7 @@ class TestCmdDrift(unittest.TestCase):
             # foo is in sync → should be exit 0 even though bar drifted
             self.assertEqual(cm.exception.code, 0)
             data = json.loads(buf.getvalue())
-            self.assertFalse(data['drifted'])
+            self.assertFalse(data['failed'])
 
 
 # ── cmd_drift: drop-in coverage ──────────────────────────────────────────────
@@ -1065,7 +1065,7 @@ class TestCmdDriftDropins(unittest.TestCase):
             code, out = self._run_drift(gen_dir, live_dir)
         self.assertEqual(code, 0)
         data = json.loads(out)
-        self.assertFalse(data['drifted'])
+        self.assertFalse(data['failed'])
 
     def test_drifted_dropin_exits_one(self):
         """When a live drop-in differs from the generated one, drift is detected."""
@@ -1080,7 +1080,7 @@ class TestCmdDriftDropins(unittest.TestCase):
             code, out = self._run_drift(gen_dir, live_dir)
         self.assertEqual(code, 1)
         data = json.loads(out)
-        self.assertTrue(data['drifted'])
+        self.assertTrue(data['failed'])
         self.assertEqual(data['units'][0]['unit'], 'user@10001.service.d/50-workload.conf')
 
     def test_orphan_dropin_is_drift(self):
@@ -1094,7 +1094,7 @@ class TestCmdDriftDropins(unittest.TestCase):
             code, out = self._run_drift(gen_dir, live_dir)
         self.assertEqual(code, 1)
         data = json.loads(out)
-        self.assertTrue(data['drifted'])
+        self.assertTrue(data['failed'])
         self.assertEqual(data['units'][0]['unit'], 'user@10099.service.d/50-workload.conf')
 
 

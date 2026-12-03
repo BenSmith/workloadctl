@@ -27,6 +27,7 @@ from shares import load_shares, resolve as resolve_shares
 from workload_addr import UID_MAX, UID_MIN
 from workload_lib import (
     expand_volume_path, GENERATOR_OWNED_DIRECTIVES, normalize_containers,
+    workload_config_path,
 )
 from workload_uid import subgid_file
 from workload_selinux import shadowed_filecon_paths
@@ -643,10 +644,9 @@ def validate_single(config: WorkloadConfig, manager: WorkloadManager, json_mode=
 
     errors = sum(1 for c in checks if c["severity"] == "error")
     warnings = sum(1 for c in checks if c["severity"] == "warning")
-    passed = errors == 0
     result = {
         "workload": config.name,
-        "passed": passed,
+        "failed": errors != 0,
         "errors": errors,
         "warnings": warnings,
         "checks": checks
@@ -670,7 +670,7 @@ def validate_single(config: WorkloadConfig, manager: WorkloadManager, json_mode=
                 print(f"  Suggested fix: {check['fix']}")
 
         print()
-        if passed:
+        if errors == 0:
             if warnings == 0:
                 print("✓ Validation passed")
             else:
@@ -709,38 +709,59 @@ def report_config_load_failure(name: str, exc: BaseException,
     whole load. Re-loading would be both a wasted read and a lie whenever the
     two attempts fail differently.
     """
-    if json_mode:
-        print(json.dumps({"workload": name, "passed": False, "error": str(exc)}, indent=2))
-    else:
-        print(f"Error: cannot load workload '{name}': {exc}", file=sys.stderr)
+    # Not a JSON object, under --json too: a command that could not run
+    # prints nothing on stdout, as moathut's do (docs/INTERFACE.md).
+    print(f"Error: cannot load workload '{name}': {exc}", file=sys.stderr)
     sys.exit(1)
+
+
+def load_failure_result(name: str, why: str) -> dict:
+    """validate's result for a TOML that will not load: validate ran, and
+    this is what it found, in the shape of every other result."""
+    return {"workload": name, "failed": True, "errors": 1, "warnings": 0,
+            "checks": [{"check": "config_load", "passed": False,
+                        "severity": "error",
+                        "message": f"cannot load workload '{name}': {why}"}]}
 
 
 def cmd_validate(args, manager: WorkloadManager):
     """Validate workload configuration"""
     if args.all:
-        configs = manager.get_all_configs()
+        unreadable: list = []
+        configs = manager.get_all_configs(unreadable=unreadable)
         results = []
-        success = True
         for config in configs:
-            result = validate_single(config, manager, json_mode=args.json)
-            results.append(result)
-            if not result["passed"]:
-                success = False
+            results.append(validate_single(config, manager,
+                                           json_mode=args.json))
             if not args.json:
                 print()
+        for name, why in unreadable:
+            results.append(load_failure_result(name, why))
+            if not args.json:
+                print(f"✗ {name}: cannot load workload: {why}\n")
+        results.sort(key=lambda r: r["workload"])
+        failed = any(r["failed"] for r in results)
 
         if args.json:
-            print(json.dumps({"validation_results": results, "all_passed": success}, indent=2))
-        sys.exit(0 if success else 1)
+            print(json.dumps({"validation_results": results,
+                              "failed": failed}, indent=2))
+        sys.exit(1 if failed else 0)
     else:
         if not args.workload:
             print("Error: Workload name required (or use --all)", file=sys.stderr)
             sys.exit(1)
-        config = load_config_or_exit(args.workload, json_mode=args.json)
+        if args.json and workload_config_path(args.workload).exists():
+            try:
+                config = WorkloadConfig(args.workload)
+            except Exception as e:
+                print(json.dumps(load_failure_result(args.workload, str(e)),
+                                 indent=2))
+                sys.exit(1)
+        else:
+            config = load_config_or_exit(args.workload)
         result = validate_single(config, manager, json_mode=args.json)
 
         if args.json:
             print(json.dumps(result, indent=2))
-        sys.exit(0 if result["passed"] else 1)
+        sys.exit(1 if result["failed"] else 0)
 

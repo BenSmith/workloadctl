@@ -278,8 +278,9 @@ def cmd_doctor(args, manager):
             "drift": {"error": drift_error, "drifted_units": drifted},
             "health": {**liveness, "stopped": stopped},
             "egress": egress,
-            "overall": {"healthy": healthy, "problems": problems,
-                        "warnings": len(warned_checks)},
+            "failed": not healthy,
+            "problems": problems,
+            "warnings": len(warned_checks),
         }, indent=2))
         sys.exit(0 if healthy else 1)
 

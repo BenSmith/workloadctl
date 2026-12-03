@@ -159,55 +159,19 @@ class RunCliExitCodeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(err, "no such thing\n")
 
-    def test_a_nonzero_systemexit_emits_the_json_failure(self):
+    def test_a_failure_prints_nothing_on_stdout(self):
+        """A command that could not run says why on stderr alone, as
+        moathut's do: no object stands in for the one it never reached."""
         cli_log.configure(quiet=True, json_mode=True, command="start")
         self.addCleanup(cli_log.reset)
-        out = io.StringIO()
-        with mock.patch.object(cli_main, 'main', mock.Mock(side_effect=SystemExit(4))), \
-                redirect_stdout(out), redirect_stderr(io.StringIO()):
-            self.assertEqual(cli_main.run(["workloadctl"]), 4)
-        self.assertIn("exit 4", json.loads(out.getvalue())["error"])
-
-    def _failure(self, side_effect, said):
-        """The JSON failure for a main() that wrote `said` to stderr and then
-        raised `side_effect`; and what reached stderr."""
-        cli_log.configure(quiet=True, json_mode=True, command="rollback")
-        self.addCleanup(cli_log.reset)
-
-        def failing(argv):
-            print(said, file=sys.stderr, end="")
-            raise side_effect
-
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli_main, 'main', failing), \
-                redirect_stdout(out), redirect_stderr(err):
-            cli_main.run(["workloadctl"])
-        return json.loads(out.getvalue())["error"], err.getvalue()
-
-    def test_the_error_is_the_reason_stderr_gave(self):
-        said = ("Warning: something on the way\n"
-                "Error: No rollback image found for app\n"
-                "  (rollback images are created automatically by 'workloadctl update')\n")
-        for raised in (SystemExit(1), LifecycleError(1)):
-            with self.subTest(raised=type(raised).__name__):
-                error, err = self._failure(raised, said)
-                self.assertEqual(error, "No rollback image found for app")
-                self.assertEqual(err, said)
-
-    def test_a_cross_and_argparse_are_reasons_too(self):
-        self.assertEqual(self._failure(SystemExit(1), "✗ Provisioning failed\n")[0],
-                         "Provisioning failed")
-        self.assertEqual(self._failure(
-            SystemExit(2), "usage: workloadctl start …\n"
-                           "workloadctl start: error: the following arguments are "
-                           "required: workload\n")[0],
-            "the following arguments are required: workload")
-
-    def test_without_a_reason_the_error_says_where_to_look(self):
-        error, _ = self._failure(SystemExit(1), "Warning: only this\n")
-        self.assertEqual(error, "command failed (exit 1); see stderr")
-        error, _ = self._failure(LifecycleError(5), "")
-        self.assertEqual(error, "lifecycle command failed (exit 5)")
+        for failure in (SystemExit(4), SystemExit("no such workload"),
+                        LifecycleError(5), KeyboardInterrupt()):
+            out = io.StringIO()
+            with mock.patch.object(cli_main, 'main',
+                                   mock.Mock(side_effect=failure)), \
+                    redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertNotEqual(cli_main.run(["workloadctl"]), 0)
+            self.assertEqual(out.getvalue(), "", failure)
 
     def test_stderr_is_given_back_after(self):
         real = io.StringIO()
@@ -222,10 +186,9 @@ class JsonModeWiringTest(unittest.TestCase):
 
     On a mutating verb it hands stdout to cli_log, which writes the result
     object. On a read verb it means the *verb* prints a JSON report and cli_log
-    must not write to stdout at all — because the exit ladder's emit_failure()
-    fires on any non-zero exit, and a `diagnose --json` that legitimately exits 1
-    would otherwise carry a second JSON document tacked onto its report, which
-    nothing downstream can parse.
+    must not write to stdout at all: a `diagnose --json` that legitimately
+    exits 1 would otherwise carry a second JSON document tacked onto its
+    report, which nothing downstream can parse.
     """
 
     def setUp(self):

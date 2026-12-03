@@ -834,7 +834,8 @@ class TestCmdBackupAllMode(unittest.TestCase):
                     cmd_backup.cmd_backup(self._args(workload="bad", json=True),
                                           self.manager)
         data = json.loads(out.getvalue())
-        self.assertEqual(data["failed"][0]["workload"], "bad")
+        self.assertTrue(data["failed"])
+        self.assertEqual(data["failures"][0]["workload"], "bad")
         self.assertEqual(data["backups"], [])
 
 

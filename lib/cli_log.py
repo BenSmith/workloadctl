@@ -27,7 +27,6 @@ stream when the handler is built: a caller that replaces either afterwards (the
 test suite, via `redirect_stdout`) must still capture what we write.
 """
 
-import contextlib
 import json
 import logging
 import sys
@@ -43,7 +42,6 @@ _state = {
     "quiet": False,
     "json": False,
     "command": None,
-    "emitted": False,
 }
 
 
@@ -103,13 +101,12 @@ def configure(*, quiet: bool = False, json_mode: bool = False,
     `json_mode` says cli_log *owns the document on stdout* — not merely that the
     caller passed --json. A verb that prints its own JSON report (every read verb
     has a --json of its own) must leave this false and pass `quiet`, or the
-    result/failure object emitted here lands as a second document beside the
+    result object emitted here lands as a second document beside the
     report.
     """
     _state["quiet"] = quiet
     _state["json"] = json_mode
     _state["command"] = command
-    _state["emitted"] = False
     # JSON mode implies quiet prose: stdout belongs to the result object.
     _logger.setLevel(logging.WARNING if (quiet or json_mode) else logging.INFO)
 
@@ -183,87 +180,13 @@ def emit_result(workloads: list[dict], *, ok: bool = True, **extra) -> None:
         return
     payload = {
         "command": _state["command"],
-        "ok": ok,
+        "failed": not ok,
         "workloads": list(workloads),
     }
     payload.update(extra)
-    _state["emitted"] = True
     # default=str: rows carry domain values (a VM rollback target names its
     # generation file as a Path), and a serialization crash must never be how
     # an operator finds out their update succeeded.
     print(json.dumps(payload, indent=2, default=str))
 
-
-def emit_failure(message: str) -> None:
-    """Emit a JSON failure object for a command that died before it could
-    report its own result. No-op unless --json, and never overwrites a result
-    the command already emitted (a partly-failed `update --all` reports its own
-    per-workload detail, which is strictly better than this backstop).
-    """
-    if not _state["json"] or _state["emitted"]:
-        return
-    _state["emitted"] = True
-    print(json.dumps({
-        "command": _state["command"],
-        "ok": False,
-        "workloads": [],
-        "error": message,
-    }, indent=2))
-
-
-# What stderr said, kept for a failure that has no reason of its own to give:
-# a handler that printed "Error: …" and exited 1 leaves only its exit status
-# to the ladder in cli_main. Bounded, since a command may narrate at length.
-_NOTED_LINES = 200
-_noted: list[str] = []
-
-
-class _NotingStream:
-    """A text stream that writes through to another and keeps the first lines
-    written. Everything else (fileno, isatty, encoding) is the stream's own,
-    so a child handed sys.stderr still gets the real descriptor."""
-
-    def __init__(self, stream):
-        self._stream = stream
-        self._open = ""
-
-    def write(self, text):
-        if len(_noted) < _NOTED_LINES:
-            lines = (self._open + text).split("\n")
-            self._open = lines.pop()
-            _noted.extend(lines[:_NOTED_LINES - len(_noted)])
-        return self._stream.write(text)
-
-    def __getattr__(self, name):
-        return getattr(self._stream, name)
-
-
-@contextlib.contextmanager
-def noting_stderr():
-    """For the length of the block, keep what is written to sys.stderr, for
-    stderr_reason()."""
-    _noted.clear()
-    real = sys.stderr
-    sys.stderr = _NotingStream(real)
-    try:
-        yield
-    finally:
-        if isinstance(sys.stderr, _NotingStream):
-            sys.stderr = real
-
-
-def stderr_reason() -> str | None:
-    """Why the command failed, as it told stderr: its first "Error: " line,
-    its first "✗ " line, or argparse's "error: " line; None when it said none
-    of those, rather than a guess at which line was the reason."""
-    for line in _noted:
-        text = line.strip()
-        if text.startswith("Error: "):
-            return text.removeprefix("Error: ").strip() or None
-        if text.startswith("✗ "):
-            return text.removeprefix("✗ ").strip() or None
-        head, sep, tail = text.partition(": error: ")
-        if sep and head.startswith("workloadctl"):
-            return tail.strip() or None
-    return None
 

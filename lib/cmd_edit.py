@@ -340,7 +340,7 @@ def cmd_edit(args, manager: WorkloadManager):
     try:
         config = WorkloadConfig(args.workload)
         validation = validate_single(config, manager, json_mode=False)
-        if not validation["passed"]:
+        if validation["failed"]:
             print()
             if _ask_yes_no("Validation failed. Restore backup? [y/N] "):
                 # Atomic: an interrupted restore must not leave a half-written

@@ -28,6 +28,11 @@ from workloadctl_core import (
 # Helpers
 # ---------------------------------------------------------------------------
 
+# What --files says each file's source is: where the resolver found it.
+# The resolver's own names are paths' (etc, usr); these are the reader's.
+SOURCE_WORDS = {"etc": "override", "local": "local", "usr": "shipped",
+                "abs": "absolute", "invalid": "invalid"}
+
 def _vm_qmp_status(name: str) -> str | None:
     """Return the QMP running status string, or None if unavailable."""
     sock_path = SOCKET_DIR / name / "qmp.sock"
@@ -97,7 +102,7 @@ def _collect_control_files(config) -> list[dict]:
             continue
         files.append({
             "file": name,
-            "source": source,
+            "source": SOURCE_WORDS[source],
             "path": str(path),
             "exists": path.exists(),
         })
@@ -130,16 +135,9 @@ def _print_control_files(config, json_mode=False):
     fw = max((len(f["file"]) for f in files), default=4)
     print(f"  {'FILE':<{fw}}  {'SOURCE':<9}  PATH")
     for f in files:
-        if f["source"] == "etc":
-            src = "override"
-        elif f["source"] == "abs":
-            src = "absolute"
-        elif f["source"] == "invalid":
-            src = "invalid"
-        elif not f["exists"]:
+        src = f["source"]
+        if src in ("local", "shipped") and not f["exists"]:
             src = "missing"
-        else:
-            src = "local" if f["source"] == "local" else "shipped"
         print(f"  {f['file']:<{fw}}  {src:<9}  {f['path']}")
     print()
     print("  override = instance copy wins · local = local bundle copy · "

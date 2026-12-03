@@ -330,7 +330,7 @@ class WhatWasNotComparedTest(_Staged):
             [refused] = report["refused"]
             self.assertEqual(refused["workload"], "bad")
             self.assertTrue(any("Cannot declare" in e for e in refused["errors"]))
-            self.assertTrue(report["drifted"])
+            self.assertTrue(report["failed"])
             self.assertIn("the generator refused bad's TOML", err)
             # Said once, though the generator gives the same parse error.
             why = refused["errors"][-1].split(": ", 1)[-1]
@@ -344,10 +344,14 @@ class WhatWasNotComparedTest(_Staged):
 
     def test_a_name_with_no_toml_and_nothing_live_is_not_found(self):
         self._stage_keep()
-        report, _ = self._report("nosuch")
-        self.assertEqual(report["workload"], "nosuch")
-        self.assertFalse(report["passed"])
-        self.assertIn("Config not found", report["error"])
+        args = argparse.Namespace(workload="nosuch", json=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), \
+                self.assertRaises(SystemExit) as exited:
+            cmd_drift.cmd_drift(args, manager=None)
+        # A command that could not run prints nothing on stdout.
+        self.assertEqual((exited.exception.code, out.getvalue()), (1, ""))
+        self.assertIn("Config not found", err.getvalue())
         with redirect_stderr(io.StringIO()) as err:
             code, out = self._run("nosuch")
         self.assertEqual(code, 1)
@@ -358,7 +362,7 @@ class WhatWasNotComparedTest(_Staged):
         # No TOML, but its units are live: those are the report.
         self._stage_gone()
         report, _ = self._report("gone")
-        self.assertTrue(report["drifted"])
+        self.assertTrue(report["failed"])
         self.assertIn("workload-gone.service", [u["unit"] for u in report["units"]])
 
     def test_a_named_drift_names_only_its_own_refusal(self):

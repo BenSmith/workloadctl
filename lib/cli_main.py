@@ -34,7 +34,7 @@ def main(argv) -> int:
     # set quiet — but only the second may set json_mode, because json_mode is
     # what licenses cli_log to *write* a document there. Granting it to a read
     # verb puts a second JSON object on a stream that already holds a report
-    # (emit_failure fires from the exit ladder on any non-zero exit), and no
+    # (the exit ladder's failures used to print one too), and no
     # parser downstream survives that.
     json_flag = getattr(args, "json", False)
     cli_log.configure(
@@ -75,76 +75,58 @@ def run(argv) -> int:
     message printed to stderr as 1, which is what the interpreter does with
     `sys.exit("message")`.
 
-    Every failing path also calls cli_log.emit_failure(), which is a no-op
-    unless --json: a scripted caller must get a result document on stdout even
-    when the command died before it could report its own, and this ladder is
-    the one place that sees every way that can happen. A command that already
-    emitted its own result (a partly-failed `update --all`, whose per-workload
-    rows say far more than this backstop could) keeps it. Where the failure
-    carries no message of its own, its `error` is the reason the command gave
-    on stderr (cli_log.stderr_reason), so a script needs only the JSON.
+    A command that fails prints nothing more on stdout: under --json a
+    mutating verb's result object is printed by the verb itself, where it
+    got as far as one, and a command that could not run says why on stderr
+    alone, as moathut's do (docs/INTERFACE.md).
     """
-    with cli_log.noting_stderr():
-        return _run(argv)
+    return _run(argv)
 
 
 def _run(argv) -> int:
     try:
         code = main(argv)
     except SystemExit as e:
-        code, said = e.code, None
+        code = e.code
         if code is None:
             code = 0
         elif not isinstance(code, int):
             print(code, file=sys.stderr)
-            said, code = str(code), 1
-        if code:
-            cli_log.emit_failure(cli_log.stderr_reason() or said
-                                 or f"command failed (exit {code}); see stderr")
+            code = 1
         return code
     except KeyboardInterrupt:
         print("\nInterrupted", file=sys.stderr)
-        cli_log.emit_failure("interrupted")
         return 130
-    except UsageError as e:
+    except UsageError:
         # Message already printed by the raiser; usage errors exit 2.
-        cli_log.emit_failure(str(e))
         return 2
     except LifecycleError as e:
         # Diagnostic (if any) already printed by the raiser; reproduce the
         # exact returncode of the systemctl/podman invocation that failed.
-        cli_log.emit_failure(cli_log.stderr_reason()
-                             or f"lifecycle command failed (exit {e.returncode})")
         return e.returncode
     except ImageTransferError as e:
         # Backstop for `recreate`, which has no per-workload result to emit.
         # `enable` catches this itself so it can emit one.
         print(f"Error: {e}", file=sys.stderr)
-        cli_log.emit_failure(str(e))
         return 1
-    except ProvisionFailed as e:
+    except ProvisionFailed:
         # Raiser prints the "✗ ..." diagnostic. Commands that need to keep going
         # (update --all tallies per-workload failures) catch it themselves; this
         # is the backstop for the ones that just need a clean nonzero exit.
-        cli_log.emit_failure(str(e))
         return 1
     except NotRoot as e:
         print(f"Error: {e}", file=sys.stderr)
-        cli_log.emit_failure(str(e))
         return 1
     except WorkloadMasked as e:
         print(str(e), file=sys.stderr)
-        cli_log.emit_failure(str(e))
         return 1
     except WorkloadUserNotFound as e:
         print(f"Error: {e}", file=sys.stderr)
-        cli_log.emit_failure(str(e))
         return 1
     except FileNotFoundError as e:
         print(f"Error: {e}", file=sys.stderr)
-        cli_log.emit_failure(str(e))
         return 1
-    except Exception as e:
+    except Exception:
         # Unexpected: not one of the typed errors above, so it's likely a bug
         # in workloadctl rather than an operator/environment condition. Print
         # the full traceback (not just the message) so a bug report has
@@ -155,6 +137,5 @@ def _run(argv) -> int:
             "Please re-run the command and include the traceback above in a bug report.",
             file=sys.stderr,
         )
-        cli_log.emit_failure(f"internal error: {e!r}")
         return 1
     return code

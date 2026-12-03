@@ -674,15 +674,16 @@ that redirects them later, as the tests do, still captures the text.
 the result object that `cli_log.emit_result` prints:
 
 ```
-{"command": ..., "ok": ..., "workloads": [{"workload": ..., "result": ...}, ...]}
+{"command": ..., "failed": ..., "workloads": [{"workload": ..., "result": ...}, ...]}
 ```
 
-with verb-specific keys such as a dry-run `plan` beside them. When such a
-command fails before it reports, the exit ladder calls `emit_failure`, which
-prints a document with `ok` false and an `error`, unless a result was already
-emitted. A read verb's `--json` means that it prints its own report as JSON;
-`cli_main.main` then sets only `quiet`, because `json_mode` would let a failure
-document land beside the report on the same stream. The read verbs take no
+with verb-specific keys such as a dry-run `plan` beside them. A command
+that fails before it reports prints nothing on stdout; the exit ladder in
+`cli_main._run` only maps the failure to an exit status, and the reason is
+on stderr ([INTERFACE](../INTERFACE.md)). A read verb's `--json` means that
+it prints its own report as JSON; `cli_main.main` then sets only `quiet`,
+because `json_mode` would let cli_log write a second document beside the
+report on the same stream. The read verbs take no
 `--quiet`, since they have no narration to silence. `pcap` has its own `-q`
 and `--json`.
 

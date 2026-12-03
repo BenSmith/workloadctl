@@ -121,7 +121,7 @@ Every one of those ten commands reports in the same shape:
 $ sudo workloadctl update --all --json
 {
   "command": "update",
-  "ok": true,
+  "failed": false,
   "workloads": [
     {
       "workload": "web",
@@ -155,10 +155,10 @@ $ sudo workloadctl update --all --json
 }
 ```
 
-- `ok` is the overall verdict and matches the exit status. A rollback is a
-  handled outcome, not a failure: an update that rolled back leaves `ok:
-  true` and exits 0. A failed pull, or a VM rebuild that did not come back,
-  gives `ok: false` and exit 1.
+- `failed` is the overall verdict and matches the exit status. A rollback
+  is a handled outcome, not a failure: an update that rolled back leaves
+  `failed: false` and exits 0. A failed pull, or a VM rebuild that did not
+  come back, gives `failed: true` and exit 1.
 - `result` is one of `enabled`, `already-running`, `disabled`, `purged`,
   `started`, `stopped`, `restarted`, `rebooted`, `recreated`, `built`,
   `updated`, `unchanged`, `skipped`, `failed`, `rolled-back`, `listed` or
@@ -171,11 +171,9 @@ $ sudo workloadctl update --all --json
   `targets`, on `rollback --list`.
 - `summary` counts the rows by result, on `update --all` only.
 - A command that fails before it can report, because it is not run as root,
-  the workload does not exist or something unexpected went wrong, still
-  prints the object, with `ok: false`, an empty `workloads` and an `error`
-  string. `error` is the reason the command gave on stderr (its `Error:`
-  line, without the prefix) where it gave one, and otherwise says the
-  command failed with its exit status. The whole diagnostic is on stderr.
+  the workload does not exist or something unexpected went wrong, prints
+  nothing on stdout and says why on stderr, as every command does
+  ([INTERFACE](INTERFACE.md)).
 
 ## The operations log
 
@@ -689,8 +687,8 @@ Each row has the workload's name, whether it is enabled, its state, image
 ID, published ports and image. A VM whose setup or build unit failed shows
 as `failed`, with a warning naming the unit. `--json` prints
 `{"workloads": [...]}`, each entry with `name`, `kind`, `enabled`, `state`,
-`mode`, `containers`, `filtered`, `image`, `image_id`, `ports`, `username`
-and `uid`. `filtered` is true when the workload's egress goes through an
+`mode`, `containers` (`null` for a VM), `filtered`, `image`, `image_id`,
+`ports`, `username` and `uid`. `filtered` is true when the workload's egress goes through an
 inspector, as the TOML says; it needs no root.
 
 [↑ top](#workloadctl-command-reference)
@@ -744,9 +742,10 @@ QEMU's run state.
 
 `--files` merges the control files shipped in the bundle with the
 overrides in `/etc/workloads.d/<name>/` and tags each with where it comes
-from: `override` (your copy), `shipped` (the bundle's), `absolute` (a
-`[host] setup` given as an absolute path), `missing` (named but absent) or
-`invalid`. Nested paths are included. Edit any of them with `edit
+from: `override` (your copy), `local` (the local bundle's), `shipped`
+(the bundle's), `absolute` (a `[host] setup` given as an absolute path)
+or `invalid`. A file named but absent shows as `missing`; under `--json`
+it keeps its `source` and has `exists` false. Nested paths are included. Edit any of them with `edit
 <workload> <file>`.
 
 [↑ top](#workloadctl-command-reference)
@@ -828,8 +827,9 @@ active, the user exists, the container is running and passes its health
 check, and each published port accepts a connection. For a multi-container
 workload it checks each container's service and that it is running, and
 `/<container>` narrows it to one. For a VM it checks that the service is
-active and the user exists. `--json` prints `workload`, `overall` and
-either `checks` or `containers`. See [Checking
+active and the user exists. `--json` prints `workload`, `failed` and
+`checks`, and for a multi-container workload `containers` as well, each
+with `container`, `healthy`, `service_state` and `running`. See [Checking
 health](manual/04-containers.md#checking-health).
 
 [↑ top](#workloadctl-command-reference)
@@ -846,8 +846,9 @@ sudo workloadctl images prune
 `list`, the default, shows each container workload's image per container,
 with its size and when it was pulled; VMs have no images. `--json`, for
 `list` only, prints `{"images": [...], "total": N}`, each entry with
-`workload`, `container`, `image`, `size_bytes` and `created`. A workload
-whose image store podman cannot open is left out and named on stderr; a
+`workload`, `container`, `image`, `size_bytes` and `created`, and
+`unreadable`, each `workload` and `error`. A workload whose image store
+podman cannot open is listed there (named on stderr without `--json`); a
 disabled workload's is one, since its user has no runtime directory.
 
 `prune` removes every image no tag refers to from every workload user's
@@ -1021,9 +1022,11 @@ workloadctl validate --all [--json]
 
 `validate` exits 1 if any workload fails. Some checks, such as whether the
 secrets a TOML references exist, see more as root. `--json` prints
-`workload`, `passed`, `errors`, `warnings` and `checks` (each `check`,
-`passed`, `severity`, `message`); with `--all`, `{"validation_results":
-[...], "all_passed": ...}`.
+`workload`, `failed`, `errors` and `warnings` (counts) and `checks` (each
+`check`, `passed`, `severity`, `message`); with `--all`,
+`{"validation_results": [...], "failed": ...}`. A TOML that will not load
+is a result too, failed with one `config_load` check, in either form; a
+workload that does not exist is not, and prints nothing on stdout.
 
 [↑ top](#workloadctl-command-reference)
 
@@ -1053,7 +1056,7 @@ For an enabled workload whose TOML the generator refuses, every running
 unit is compared against nothing, so each reads as removed; drift says
 that the generator refused it, with the generator's reason, on stderr.
 
-`--json` prints `{"drifted": ..., "units": [...], "documents": [...],
+`--json` prints `{"failed": ..., "units": [...], "documents": [...],
 "policies_compared": ..., "refused": [...]}`, where each unit is `{"unit",
 "drifted", "diff"}`, each policy is `{"document", "drifted", "diff"}`, and
 each refusal is `{"workload", "errors"}`. `policies_compared` is false
@@ -1082,7 +1085,7 @@ warning`. A VM gets a narrower set: it has no subordinate IDs or user
 manager, and has checks of its own for its runtime directory, cloud-init and
 clock.
 
-`--json` prints `{"workload", "passed", "checks_passed", "checks_total",
+`--json` prints `{"workload", "failed", "checks_passed", "checks_total",
 "checks_warned", "checks"}`, each check with `check`, `passed`, `message`
 and, when it failed or warns, `fix`; a warning also has `"warning": true`,
 and no other check has that key. [diagnose: what is wrong with this host's
@@ -1113,7 +1116,8 @@ warning)`), but it does not change the exit status. It changes nothing. It
 exits 0 when it finds no problem and 1 when it finds one, including a TOML
 that cannot be loaded, which it explains in one line. A masked workload is
 reported as such, with exit 0. `--json` prints the whole report as one
-object, with the number of warnings in `overall.warnings`. Its
+object, with `failed`, and the numbers of problems and warnings in
+`problems` and `warnings`. Its
 `egress.written_at` is when the inspector last wrote the counters, as a
 Unix time, or null; the inspector rewrites them every 30 seconds, so they
 are as of then. See
@@ -1408,8 +1412,9 @@ system disk are not in any backup. Credentials sealed for a workload's
 broker are left out, and so is anything mounted under `data/`, with a
 warning naming each mount.
 
-`--json` prints `{"backups": [...]}`, each with `workload`, `archive` and
-`size_bytes`, plus `failed` (each `workload` and `error`) when any failed.
+`--json` prints `{"backups": [...], "failed": ..., "failures": [...]}`,
+each backup with `workload`, `archive` and `size_bytes`, each failure with
+`workload` and `error`.
 One workload's failure does not stop `--all`; the exit status is 1 if any
 failed. `--list` lists only the names backup gives, so an archive written
 elsewhere with `--output` is not among them. With `--json` it prints

@@ -96,7 +96,7 @@ def cmd_list(args, manager: WorkloadManager):
                 "enabled": config.enabled,
                 "state": state,
                 "mode": config.mode,
-                "containers": 0 if config.is_vm else len(config.container_names()),
+                "containers": None if config.is_vm else len(config.container_names()),
                 "filtered": _filtered(config, manager),
                 "image": primary_image,
                 "image_id": image_id,

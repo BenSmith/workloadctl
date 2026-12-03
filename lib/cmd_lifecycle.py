@@ -115,7 +115,7 @@ def cmd_recreate(args, manager: WorkloadManager):
     # Under --json stdout holds the result object alone, and under --quiet
     # the report is progress; either way a failing check still reaches stderr.
     validation = validate_single(config, manager, json_mode=is_quiet())
-    if not validation["passed"]:
+    if validation["failed"]:
         if is_quiet():
             for check in validation["checks"]:
                 if check["severity"] == "error":

@@ -116,7 +116,7 @@ class EmitResultTest(unittest.TestCase):
             lambda: cli_log.emit_result([{"workload": "w", "result": "enabled"}]))
         payload = json.loads(text)
         self.assertEqual(payload["command"], "enable")
-        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["failed"])
         self.assertEqual(payload["workloads"],
                          [{"workload": "w", "result": "enabled"}])
 
@@ -137,25 +137,11 @@ class EmitResultTest(unittest.TestCase):
         target = json.loads(text)["workloads"][0]["targets"][0]
         self.assertEqual(target["path"], "/var/lib/x/system.qcow2.gen-3")
 
-    def test_failure_document_when_command_died(self):
-        cli_log.configure(json_mode=True, command="enable")
-        text = self._capture(lambda: cli_log.emit_failure("boom"))
-        payload = json.loads(text)
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["error"], "boom")
-        self.assertEqual(payload["workloads"], [])
-
-    def test_failure_never_overwrites_a_reported_result(self):
-        # `update --all` reports per-workload rows and *then* exits nonzero.
-        # The exit ladder's backstop must not append a second, poorer document.
+    def test_a_failed_result_says_so_in_failed(self):
         cli_log.configure(json_mode=True, command="update")
-        text = self._capture(lambda: (
-            cli_log.emit_result([{"workload": "a", "result": "failed"}], ok=False),
-            cli_log.emit_failure("command failed (exit 1); see stderr"),
-        ))
-        self.assertEqual(len(text.strip().split("\n}\n")), 1)
-        payload = json.loads(text)
-        self.assertEqual(payload["workloads"], [{"workload": "a", "result": "failed"}])
+        text = self._capture(lambda: cli_log.emit_result(
+            [{"workload": "a", "result": "failed"}], ok=False))
+        self.assertTrue(json.loads(text)["failed"])
 
 
 class CliLogOrderingTest(unittest.TestCase):

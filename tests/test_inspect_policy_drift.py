@@ -339,7 +339,7 @@ class TestTheCommandReportsIt(_PolicyDriftCase):
         code, out = self._run(json_output=True)
         self.assertEqual(code, 1)
         payload = json.loads(out)
-        self.assertTrue(payload["drifted"])
+        self.assertTrue(payload["failed"])
         self.assertEqual(payload["units"], [])
         self.assertEqual([d["document"] for d in payload["documents"]],
                          ["demo/inspect.json"])
@@ -351,7 +351,7 @@ class TestTheCommandReportsIt(_PolicyDriftCase):
         code, out = self._run(json_output=True)
         self.assertEqual(code, 0)
         payload = json.loads(out)
-        self.assertFalse(payload["drifted"])
+        self.assertFalse(payload["failed"])
         self.assertEqual(payload["documents"], [])
 
 

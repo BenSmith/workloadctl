@@ -205,7 +205,7 @@ class TestHealthUserManagerPlacement(unittest.TestCase):
         self.assertIsNotNone(chk)
         self.assertTrue(chk['healthy'])
         self.assertEqual(chk['details'], {'slice': 'workloads.slice'})
-        self.assertEqual(data['overall'], 'HEALTHY')
+        self.assertFalse(data['failed'])
 
     def test_placement_mismatch_flags_unhealthy(self):
         data = self._run_health(manager_active=True, actual_slice='user.slice')
@@ -217,7 +217,7 @@ class TestHealthUserManagerPlacement(unittest.TestCase):
             {'actual_slice': 'user.slice', 'expected_slice': 'workloads.slice'},
         )
         self.assertIn(f'restart user@{self.UID}.service', chk['message'])
-        self.assertEqual(data['overall'], 'UNHEALTHY')
+        self.assertTrue(data['failed'])
 
     def test_placement_skipped_when_manager_inactive(self):
         data = self._run_health(manager_active=False, actual_slice='workloads.slice')
@@ -272,7 +272,7 @@ class TestCmdList(unittest.TestCase):
             data = json.loads(buf.getvalue())
             by_name = {w['name']: w for w in data['workloads']}
             self.assertEqual(by_name['test-vm']['image'], 'example.com/guest:latest')
-            self.assertEqual(by_name['test-vm']['containers'], 0)
+            self.assertIsNone(by_name['test-vm']['containers'])
             self.assertEqual(by_name['test-pod']['mode'], 'pod')
             self.assertEqual(by_name['test-pod']['containers'], 2)
             self.assertEqual(by_name['test-wl']['image'], 'example.com/test:latest')
@@ -459,7 +459,7 @@ class TestCmdImages(unittest.TestCase):
             self.assertIn('test-pod', workloads)
             self.assertEqual(data['total'], 3)  # test-wl + api + db
 
-    def test_images_json_warns_and_goes_on_past_an_unreadable_store(self):
+    def test_images_json_lists_an_unreadable_store_and_goes_on(self):
         """A disabled workload's user has no runtime dir, so podman fails for
         it; the listing names that workload on stderr and still lists the rest."""
         with _MultiWorkloadDir({'test-wl': MINIMAL_TOML, 'test-pod': POD_TOML}):
@@ -478,9 +478,11 @@ class TestCmdImages(unittest.TestCase):
                                               subcommand='list'), manager)
             data = json.loads(buf.getvalue())
             self.assertEqual({i['workload'] for i in data['images']}, {'test-pod'})
-            warn.assert_called_once()
-            self.assertIn('test-wl', warn.call_args.args[0])
-            self.assertIn('/run/user/10004', warn.call_args.args[0])
+            # Under --json it is in the object, not a line on stderr.
+            warn.assert_not_called()
+            [row] = data['unreadable']
+            self.assertEqual(row['workload'], 'test-wl')
+            self.assertIn('/run/user/10004', row['error'])
 
     def test_images_human_no_images_found(self):
         with _MultiWorkloadDir({}):
@@ -833,7 +835,7 @@ class TestCmdHealthAdditional(unittest.TestCase):
                         cmd_health.cmd_health(_args(json=True, workload='test-vm'), manager)
             self.assertEqual(cm.exception.code, 0)
             data = json.loads(buf.getvalue())
-            self.assertEqual(data['overall'], 'HEALTHY')
+            self.assertFalse(data['failed'])
 
     def test_health_vm_human_unhealthy_when_user_missing(self):
         with _WorkloadDir(VM_TOML, name='test-vm'):
@@ -907,7 +909,7 @@ class TestCmdHealthAdditional(unittest.TestCase):
             checks = {c['check']: c for c in data['checks']}
             self.assertTrue(checks['container_health']['healthy'])
             self.assertFalse(checks['port_accessibility']['healthy'])
-            self.assertEqual(data['overall'], 'UNHEALTHY')  # port closed
+            self.assertTrue(data['failed'])  # port closed
             self.assertEqual(cm.exception.code, 1)
 
     def test_health_single_no_container_running(self):
@@ -932,7 +934,7 @@ class TestCmdHealthAdditional(unittest.TestCase):
             data = json.loads(buf.getvalue())
             checks = {c['check']: c for c in data['checks']}
             self.assertFalse(checks['container_running']['healthy'])
-            self.assertEqual(data['overall'], 'UNHEALTHY')
+            self.assertTrue(data['failed'])
             self.assertEqual(cm.exception.code, 1)
 
 
@@ -967,7 +969,7 @@ class TestCmdHealthAdditional(unittest.TestCase):
             self.assertFalse(checks['container_running']['healthy'])
             self.assertIn('/run/user/10022',
                           checks['container_running']['details']['podman'])
-            self.assertEqual(data['overall'], 'UNHEALTHY')
+            self.assertTrue(data['failed'])
             self.assertEqual(cm.exception.code, 1)
 
 
@@ -1103,8 +1105,8 @@ class TestPrintControlFilesMore(unittest.TestCase):
             {'file': 'setup.sh', 'source': 'etc', 'path': '/etc/x', 'exists': True},
             {'file': 'build.sh', 'source': 'abs', 'path': '/abs/x', 'exists': True},
             {'file': 'bad', 'source': 'invalid', 'path': '(err)', 'exists': False},
-            {'file': 'Containerfile', 'source': 'usr', 'path': '/usr/x', 'exists': True},
-            {'file': 'missing.sh', 'source': 'usr', 'path': '/usr/y', 'exists': False},
+            {'file': 'Containerfile', 'source': 'shipped', 'path': '/usr/x', 'exists': True},
+            {'file': 'missing.sh', 'source': 'shipped', 'path': '/usr/y', 'exists': False},
         ]
         buf = io.StringIO()
         with patch.object(cmd_info, '_collect_control_files', return_value=files):
@@ -1394,7 +1396,7 @@ class TestCmdHealthMore(unittest.TestCase):
             self.assertFalse(checks['container_health']['healthy'])
             self.assertEqual(checks['container_health']['message'],
                               'Container health check not available')
-            self.assertEqual(data['overall'], 'UNHEALTHY')
+            self.assertTrue(data['failed'])
             self.assertEqual(cm.exception.code, 1)
 
     def test_health_probes_host_side_of_publish_spec(self):
@@ -1556,7 +1558,7 @@ class TestCmdHealthMore(unittest.TestCase):
             data = json.loads(buf.getvalue())
             checks = [c['check'] for c in data['checks']]
             self.assertNotIn('port_accessibility', checks)
-            self.assertEqual(data['overall'], 'HEALTHY')
+            self.assertFalse(data['failed'])
             self.assertEqual(cm.exception.code, 0)
 
     def test_publish_host_port_parsing(self):
@@ -1599,7 +1601,7 @@ class TestCmdHealthMore(unittest.TestCase):
             data = json.loads(buf.getvalue())
             checks = [c['check'] for c in data['checks']]
             self.assertNotIn('port_accessibility', checks)
-            self.assertEqual(data['overall'], 'HEALTHY')
+            self.assertFalse(data['failed'])
             self.assertEqual(cm.exception.code, 0)
 
 

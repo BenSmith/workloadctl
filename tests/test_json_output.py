@@ -759,7 +759,7 @@ class TestDiagnoseJson(unittest.TestCase):
 
     def test_top_level_shape(self):
         data = self._run_no_user()
-        for key in ('workload', 'passed', 'checks_passed', 'checks_total',
+        for key in ('workload', 'failed', 'checks_passed', 'checks_total',
                     'checks_warned', 'checks'):
             self.assertIn(key, data, f'missing key: {key}')
 
@@ -767,13 +767,13 @@ class TestDiagnoseJson(unittest.TestCase):
         data = self._run_no_user()
         self.assertEqual(data['workload'], 'test-wl')
 
-    def test_passed_is_bool(self):
+    def test_failed_is_bool(self):
         data = self._run_no_user()
-        self.assertIsInstance(data['passed'], bool)
+        self.assertIsInstance(data['failed'], bool)
 
     def test_failed_when_user_missing(self):
         data = self._run_no_user()
-        self.assertFalse(data['passed'])
+        self.assertTrue(data['failed'])
 
     def test_checks_passed_plus_failed_equals_total(self):
         data = self._run_no_user()

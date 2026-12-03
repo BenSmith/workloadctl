@@ -189,10 +189,8 @@ def cmd_backup(args, manager: WorkloadManager):
     )
 
     if args.json:
-        result: dict[str, list] = {"backups": backups}
-        if failed:
-            result["failed"] = failed
-        print(json.dumps(result, indent=2))
+        print(json.dumps({"backups": backups, "failed": bool(failed),
+                          "failures": failed}, indent=2))
     elif args.all:
         print(f"\nBacked up {len(backups)} workload(s)")
         if failed:

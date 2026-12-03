@@ -160,7 +160,7 @@ def cmd_create(args, manager: WorkloadManager):
     try:
         config = WorkloadConfig(name)
         result = validate_single(config, manager, json_mode=False)
-        if not result["passed"]:
+        if result["failed"]:
             print()
             print("Warning: Validation found issues. Fix them before enabling.", file=sys.stderr)
             sys.exit(1)

@@ -60,7 +60,7 @@ class CreateTest(unittest.TestCase):
         self.enterContext(mock.patch.object(cmd_create, "require_root", lambda: None))
         # Isolate flag->TOML from the validation pass (covered separately).
         self.enterContext(mock.patch.object(
-            cmd_create, "validate_single", lambda c, m, json_mode=False: {"passed": True}))
+            cmd_create, "validate_single", lambda c, m, json_mode=False: {"failed": False}))
         self.manager = mock.Mock()
 
     def _create(self, **kw):
@@ -260,7 +260,7 @@ user = "workload"
         self.assertIn("500000K", precision[0]["message"])
         self.assertIn("488M", precision[0]["message"])
         self.assertEqual(result["warnings"], 1)
-        self.assertTrue(result["passed"])  # a warning must not fail validation
+        self.assertFalse(result["failed"])  # a warning must not fail validation
 
     def test_exact_k_value_does_not_warn(self):
         result = self._write_vm_config("clitest-vmmem-exact", "262144K")
@@ -330,7 +330,7 @@ class ValidateSingleGeneratorWarningsTest(unittest.TestCase):
         )
         warns = [c for c in result["checks"] if c["check"] == "generator_warning"]
         self.assertTrue(any("invalid userns" in c["message"] for c in warns))
-        self.assertTrue(result["passed"], "a warning must not fail validation")
+        self.assertFalse(result["failed"], "a warning must not fail validation")
         self.assertGreaterEqual(result["warnings"], 1)
 
     def test_unknown_requires_surfaced(self):
@@ -448,7 +448,7 @@ class DiagnoseTest(unittest.TestCase):
         self.assertEqual(code, 1)
         import json as _json
         data = _json.loads(out)
-        self.assertFalse(data["passed"])
+        self.assertTrue(data["failed"])
         self.assertEqual(data["workload"], "app")
         names = {c["check"] for c in data["checks"]}
         self.assertIn("user_exists", names)
@@ -810,7 +810,7 @@ class DiagnoseUserExistsTest(unittest.TestCase):
 
         code, out = self._run(json_mode=True)
         data = json.loads(out)
-        self.assertTrue(data["passed"], data["checks"])
+        self.assertFalse(data["failed"], data["checks"])
         self.assertEqual(code, 0)
         names = {c["check"] for c in data["checks"]}
         self.assertIn("subid_configured", names)
@@ -1081,13 +1081,13 @@ class CmdValidateTest(unittest.TestCase):
         self.assertEqual(code, 0)
         data = json.loads(out)
         self.assertEqual(data["workload"], "app")
-        self.assertTrue(data["passed"])
+        self.assertFalse(data["failed"])
 
     def test_all_json_aggregates(self):
         code, out = self._run(argparse.Namespace(all=True, workload=None, json=True))
         self.assertEqual(code, 0)
         data = json.loads(out)
-        self.assertTrue(data["all_passed"])
+        self.assertFalse(data["failed"])
         self.assertEqual(len(data["validation_results"]), 1)
 
     def test_all_text_mode(self):
@@ -1105,7 +1105,7 @@ class CmdValidateTest(unittest.TestCase):
         code, out = self._run(argparse.Namespace(all=True, workload=None, json=True))
         self.assertEqual(code, 1)
         data = json.loads(out)
-        self.assertFalse(data["all_passed"])
+        self.assertTrue(data["failed"])
 
 
 class EditRestoreTest(unittest.TestCase):
@@ -1376,7 +1376,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
                                new_callable=mock.PropertyMock,
                                return_value="_wl-" + "a" * 30):
             res = self._validate(cfg)
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
         c = self._check(res, "username_length")
         self.assertFalse(c["passed"])
         self.assertEqual(c["severity"], "error")
@@ -1389,7 +1389,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         c = self._check(res, "uid_range")
         self.assertFalse(c["passed"])
         self.assertIn("out of range", c["message"])
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
 
     def test_uid_in_range_ok(self):
         cfg = self._cfg('[workload]\nname = "app"\n\n[container]\nimage = "x"\n')
@@ -1406,7 +1406,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         c = self._check(res, "name_uniqueness")
         self.assertFalse(c["passed"])
         self.assertIn("other-file", c["message"])
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
 
     def test_invalid_lifecycle_is_error(self):
         cfg = self._cfg('[workload]\nname = "app"\nlifecycle = "bogus"\n'
@@ -1453,7 +1453,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         self.assertFalse(c["passed"])
         self.assertEqual(c["severity"], "warning")
         # It's a warning, not an error — validation still passes.
-        self.assertTrue(res["passed"])
+        self.assertFalse(res["failed"])
         self.assertEqual(res["warnings"], 1)
 
     def test_build_containerfile_traversal_is_error(self):
@@ -1491,7 +1491,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         vol = next(c for c in res["checks"] if c["check"] == "volume_path")
         self.assertFalse(vol["passed"])
         self.assertIn("does not exist", vol["message"])
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
 
     def test_volume_existing_path_ok(self):
         cfg = self._cfg('[workload]\nname = "app"\n\n[container]\nimage = "x"\n'
@@ -1527,7 +1527,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
             res = self._validate(cfg)
         c = next(c for c in res["checks"] if c["check"] == "group_exists")
         self.assertFalse(c["passed"])
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
 
     def test_existing_group_ok(self):
         cfg = self._cfg('[workload]\nname = "app"\n\n[container]\nimage = "x"\n'
@@ -1543,7 +1543,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         res = self._validate(cfg)
         c = next(c for c in res["checks"] if c["check"] == "custom_directives_conflict")
         self.assertEqual(c["severity"], "warning")
-        self.assertTrue(res["passed"])  # warning only
+        self.assertFalse(res["failed"])  # warning only
 
     def test_text_mode_prints_symbols_and_failure_summary(self):
         # A config with both an error (missing group) and a warning
@@ -1553,7 +1553,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
                         '\n[security]\nselinux_policy = "d"\nextra_groups = ["nope"]\n')
         with mock.patch.object(cmd_validate.grp, "getgrnam", side_effect=KeyError):
             res = self._validate(cfg, json_mode=False)
-        self.assertFalse(res["passed"])
+        self.assertTrue(res["failed"])
         self.assertIn("✗", self._out)
         self.assertIn("⚠", self._out)
         self.assertIn("Suggested fix:", self._out)
@@ -1563,7 +1563,7 @@ class ValidateSingleErrorsTest(unittest.TestCase):
         cfg = self._cfg('[workload]\nname = "app"\n\n[container]\nimage = "x"\n'
                         '\n[security]\nselinux_policy = "d"\n')
         res = self._validate(cfg, json_mode=False)
-        self.assertTrue(res["passed"])
+        self.assertFalse(res["failed"])
         self.assertIn("passed with 1 warning", self._out)
 
 
@@ -1616,7 +1616,7 @@ class CreateValidationEnableTest(unittest.TestCase):
         # exits 1 but leaves the written config in place for the user to fix.
         with mock.patch.object(
                 cmd_create, "validate_single",
-                lambda c, m, json_mode=False: {"passed": False}):
+                lambda c, m, json_mode=False: {"failed": True}):
             code = self._create(name="web", image="nginx")
         self.assertEqual(code, 1)
         self.assertIn("Validation found issues", self._err)
@@ -1639,7 +1639,7 @@ class CreateValidationEnableTest(unittest.TestCase):
 
         with mock.patch.object(
                 cmd_create, "validate_single",
-                lambda c, m, json_mode=False: {"passed": True}), \
+                lambda c, m, json_mode=False: {"failed": False}), \
              mock.patch.object(cmd_create, "cmd_enable", fake_enable):
             code = self._create(name="web", image="nginx", enable=True)
         self.assertIsNone(code)
@@ -2000,7 +2000,7 @@ class CmdEditTomlTest(unittest.TestCase):
     def test_changed_valid_disabled_saves(self):
         new = self.orig + '\n[network]\nmode = "host"\n'
         code, out, err = self._run(edited_content=new,
-                                   validate_result={"passed": True})
+                                   validate_result={"failed": False})
         self.assertIsNone(code)
         self.assertIn("workload is disabled", out)
         self.assertEqual(self.cfg_path.read_text(), new)
@@ -2011,7 +2011,7 @@ class CmdEditTomlTest(unittest.TestCase):
         new = self.orig + '\n[network]\nmode = "host"\n'
         with mock.patch.object(cmd_edit, "_ask_yes_no", return_value=True):
             code, out, err = self._run(edited_content=new,
-                                       validate_result={"passed": False})
+                                       validate_result={"failed": True})
         self.assertEqual(code, 1)
         self.assertIn("Backup restored", out)
         # original content restored
@@ -2021,7 +2021,7 @@ class CmdEditTomlTest(unittest.TestCase):
         new = self.orig + "\nkeepme = true\n"
         with mock.patch.object(cmd_edit, "_ask_yes_no", return_value=False):
             code, out, err = self._run(edited_content=new,
-                                       validate_result={"passed": False})
+                                       validate_result={"failed": True})
         self.assertEqual(code, 1)
         self.assertIn("fix before enabling", out)
         self.assertEqual(self.cfg_path.read_text(), new)
@@ -2059,7 +2059,7 @@ class CmdEditTomlTest(unittest.TestCase):
              mock.patch.object(cmd_edit, "restart_workload_service",
                                side_effect=lambda uid, svc: restarted.update(uid=uid, svc=svc)):
             code, out, err = self._run(edited_content=new, yes=True,
-                                       validate_result={"passed": True})
+                                       validate_result={"failed": False})
         self.assertIsNone(code)
         self.assertIn("Changes applied and service restarted", out)
         self.assertEqual(restarted["uid"], 10005)
@@ -2069,7 +2069,7 @@ class CmdEditTomlTest(unittest.TestCase):
         new = self.orig + '\n[network]\nmode = "host"\n'
         with mock.patch.object(cmd_edit, "_ask_yes_no", return_value=False):
             code, out, err = self._run(edited_content=new, yes=False,
-                                       validate_result={"passed": True})
+                                       validate_result={"failed": False})
         self.assertIsNone(code)
         self.assertIn("not applied", out)
 
@@ -2078,7 +2078,7 @@ class CmdEditTomlTest(unittest.TestCase):
         new = self.orig + '\n[network]\nmode = "host"\n'
         self.manager.user_exists.return_value = False
         code, out, err = self._run(edited_content=new, yes=True,
-                                   validate_result={"passed": True})
+                                   validate_result={"failed": False})
         self.assertIsNone(code)
         self.assertIn("Changes applied", out)
 
@@ -2105,7 +2105,7 @@ class CmdEditTomlTest(unittest.TestCase):
                                   self.written.append((n, net))):
             code, out, err = self._run(
                 edited_content=self.orig + self.FILTERED + new_tail,
-                extra_run=systemctl, validate_result={"passed": True})
+                extra_run=systemctl, validate_result={"failed": False})
         return code, out, calls, asked
 
     def test_a_rules_only_edit_restarts_the_inspector_without_asking(self):
@@ -2166,7 +2166,7 @@ class CmdEditTomlTest(unittest.TestCase):
 
         code, out, err = self._run(edited_content=vm + "vga = false\n", yes=True,
                                    extra_run=extra_run,
-                                   validate_result={"passed": True})
+                                   validate_result={"failed": False})
         self.assertIsNone(code)
         self.assertIn("Changes applied", out)
         self.assertTrue(any("setup" in r for r in restarts),
@@ -2639,7 +2639,7 @@ action = "allow"
         self.assertTrue(found)
         self.assertIn("start", found[0]["message"])
         self.assertNotIn("will not be exempted", found[0]["message"])
-        self.assertTrue(result["passed"])
+        self.assertFalse(result["failed"])
 
     def test_the_warning_says_it_costs_the_whole_start(self):
         """Not "this exemption will not arm" -- that is the part an operator
