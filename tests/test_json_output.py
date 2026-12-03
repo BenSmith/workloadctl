@@ -22,6 +22,7 @@ import cmd_validate
 import cmd_backup
 import cmd_cleanup
 import cmd_images
+import cmd_health
 import cmd_info
 import cmd_inspect
 import cmd_stats
@@ -158,6 +159,26 @@ _SHOW_INACTIVE = (
     "Result=\n"
     "ActiveEnterTimestamp=\n"
 )
+
+
+class TestUnknownWorkloadJson(unittest.TestCase):
+    """status, health and info --json of a workload that is not there say
+    so in JSON, as doctor and validate do, not only on stderr."""
+
+    def test_each_reports_it_in_json(self):
+        for name, cmd in (("status", cmd_inspect.cmd_status),
+                          ("health", cmd_health.cmd_health),
+                          ("info", cmd_info.cmd_info)):
+            with self.subTest(name), _WorkloadDir(MINIMAL_TOML, 'test-wl'):
+                args = _args(workload='nosuch', json=True, files=False)
+                buf = io.StringIO()
+                with patch('sys.stdout', buf), self.assertRaises(SystemExit) as raised:
+                    cmd(args, WorkloadManager())
+                self.assertEqual(raised.exception.code, 1)
+                data = json.loads(buf.getvalue())
+                self.assertEqual(data['workload'], 'nosuch')
+                self.assertFalse(data['passed'])
+                self.assertIn('Config not found', data['error'])
 
 
 class TestStatusJson(unittest.TestCase):

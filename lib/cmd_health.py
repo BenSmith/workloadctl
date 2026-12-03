@@ -14,8 +14,8 @@ from podman import PodmanError
 from run_files import workload_env_dir
 from service_runtime import manager_active
 from substrate import get_substrate, service_active
+from cmd_validate import load_config_or_exit
 from workloadctl_core import (
-    WorkloadConfig,
     WorkloadManager,
     parse_workload_ref,
 )
@@ -326,7 +326,7 @@ def failing_checks(data) -> list[str]:
 def cmd_health(args, manager: WorkloadManager):
     """Check workload health"""
     workload, container = parse_workload_ref(args.workload)
-    config = WorkloadConfig(workload)
+    config = load_config_or_exit(workload, json_mode=args.json)
     data, all_healthy = health_report(config, manager, container)
     if args.json:
         print(json.dumps(data, indent=2))

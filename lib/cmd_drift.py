@@ -395,6 +395,15 @@ def cmd_drift(args, manager):
             errors.append(said)
     unread = unread_policy_dirs(workload_name)
 
+    # A name with no TOML and nothing of it to compare is no workload, not
+    # one in sync: said as doctor and validate say it. With leftovers (a
+    # TOML removed, its units still live), those are the report.
+    toml = workload_config_dir() / workload_name / "workload.toml" if workload_name else None
+    if toml and not toml.exists() and not diffs and not policy_diffs and not refused:
+        from cmd_validate import report_config_load_failure
+        report_config_load_failure(workload_name, FileNotFoundError(
+            f"Config not found: {toml}"), json_mode=json_output)
+
     # Said on stderr in both modes: what drift could not compare, so that "no
     # drift" is never a false all-clear.
     for name, errors in refused.items():

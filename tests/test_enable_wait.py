@@ -17,6 +17,7 @@ from unittest import mock
 
 import cmd_enable
 import cmd_inspect
+import cmd_validate
 from cli_parser import build_parser
 from podman import PodmanError
 
@@ -228,7 +229,7 @@ class StatusShowsTheContainer(unittest.TestCase):
         config = mock.MagicMock(is_multi=False, service_name="workload-web.service")
         config.name = "web"
         out = io.StringIO()
-        with mock.patch.object(cmd_inspect, "WorkloadConfig",
+        with mock.patch.object(cmd_validate, "WorkloadConfig",
                                return_value=config), \
                 mock.patch.object(cmd_inspect, "container_state",
                                   return_value=self.STATE) as asked, \

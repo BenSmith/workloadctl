@@ -18,8 +18,8 @@ from qmp import QMPClient
 from service_runtime import parse_active_since, systemctl_show
 from substrate import get_substrate
 from workload_uid import read_subid_entry, subgid_file, subuid_file
+from cmd_validate import load_config_or_exit
 from workloadctl_core import (
-    WorkloadConfig,
     WorkloadManager,
 )
 
@@ -154,7 +154,7 @@ def _print_control_files(config, json_mode=False):
 def cmd_info(args, manager: WorkloadManager):
     """Show detailed workload information"""
     import grp as _grp
-    config = WorkloadConfig(args.workload)
+    config = load_config_or_exit(args.workload, json_mode=args.json)
 
     # --files: the merged control-file view (the discoverability answer to lazy
     # override). Generic across VM/container, so handle it before the kind split.

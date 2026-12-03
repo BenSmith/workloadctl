@@ -21,8 +21,8 @@ from run_files import (
 from validation import uses_host_userns
 from service_runtime import parse_active_since, systemctl_show
 from substrate import get_substrate, service_active
+from cmd_validate import load_config_or_exit
 from workloadctl_core import (
-    WorkloadConfig,
     WorkloadManager,
     WorkloadUserNotFound,
 )
@@ -231,7 +231,9 @@ def cmd_status(args, manager: WorkloadManager):
         cmd_list(args, manager)
         return
 
-    config = WorkloadConfig(args.workload)
+    # A workload that will not load is a report, as doctor's is: in JSON
+    # under --json, not only a line on stderr.
+    config = load_config_or_exit(args.workload, json_mode=args.json)
 
     if args.json:
         UINT64_MAX = 18446744073709551615

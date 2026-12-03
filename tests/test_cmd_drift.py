@@ -89,7 +89,11 @@ class _Staged(unittest.TestCase):
             cmd_drift, "POLICY_ROOT", self.policy_root))
 
     def _stage_keep(self):
-        """Live copy that matches what the fake generator emits (no drift)."""
+        """Live copy that matches what the fake generator emits (no drift),
+        and keep's TOML, not enabled, so `drift keep` names a workload."""
+        bundle = Path(self._tmp.name) / "cfg" / "keep"
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle / "workload.toml").write_text('[workload]\nname = "keep"\n')
         (self.live / "workload-keep.service").write_text(_KEEP_UNIT)
         (self.live / "workload-keep.conf").write_text("u keep 10000\n")
         (self.live / "workload-keep.seccomp.json").write_text(_KEEP_PROFILE)
@@ -295,7 +299,7 @@ class WhatWasNotComparedTest(_Staged):
 
     def _enable(self, name):
         bundle = Path(self._tmp.name) / "cfg" / name
-        bundle.mkdir(parents=True)
+        bundle.mkdir(parents=True, exist_ok=True)
         (bundle / "workload.toml").write_text(f'[workload]\nname = "{name}"\n')
         (bundle / ".enabled").touch()
 
@@ -337,6 +341,25 @@ class WhatWasNotComparedTest(_Staged):
             # doctor's call, with no dict, is still loud.
             with self.assertRaises(cmd_drift.UnreadableToml):
                 cmd_drift.collect_policy_drift("bad")
+
+    def test_a_name_with_no_toml_and_nothing_live_is_not_found(self):
+        self._stage_keep()
+        report, _ = self._report("nosuch")
+        self.assertEqual(report["workload"], "nosuch")
+        self.assertFalse(report["passed"])
+        self.assertIn("Config not found", report["error"])
+        with redirect_stderr(io.StringIO()) as err:
+            code, out = self._run("nosuch")
+        self.assertEqual(code, 1)
+        self.assertNotIn("No drift", out)
+        self.assertIn("Config not found", err.getvalue())
+
+    def test_a_removed_workload_s_leftovers_are_still_reported(self):
+        # No TOML, but its units are live: those are the report.
+        self._stage_gone()
+        report, _ = self._report("gone")
+        self.assertTrue(report["drifted"])
+        self.assertIn("workload-gone.service", [u["unit"] for u in report["units"]])
 
     def test_a_named_drift_names_only_its_own_refusal(self):
         self._stage_keep()

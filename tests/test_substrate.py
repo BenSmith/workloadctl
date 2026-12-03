@@ -861,7 +861,9 @@ def _isolate_drift_from_the_host(case):
     an enabled workload the fake generator wrote no unit for as refused,
     which would make every test here depend on what the host runs."""
     root = Path(case.enterContext(tempfile.TemporaryDirectory()))
-    (root / "cfg").mkdir()
+    # foo's TOML, not enabled: what `drift foo` names is a workload.
+    (root / "cfg" / "foo").mkdir(parents=True)
+    (root / "cfg" / "foo" / "workload.toml").write_text('[workload]\nname = "foo"\n')
     (root / "run-vm").mkdir()
     case.enterContext(patch.object(cmd_drift, "workload_config_dir",
                                    lambda: root / "cfg"))
