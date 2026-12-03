@@ -1024,7 +1024,7 @@ sudo workloadctl rules myvm '*.github.com'        # only those hosts' requests
 
 Both print the `[[vm.network.rule]]` (or `[[network.rule]]`) tables to add,
 and write nothing: you paste them in with `workloadctl edit`, which applies
-a change to the rules alone at once by restarting the inspector. `suggest`
+a change to the rules alone at once by restarting only the inspector's listener. `suggest`
 is the rule you already know you want, with moathut's `allow` and `block`
 flags. `rules` starts from what the workload did: the record's requests,
 grouped by method, host and path, open in your editor with what the rules

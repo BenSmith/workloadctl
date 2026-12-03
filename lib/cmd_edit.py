@@ -20,6 +20,7 @@ import tomllib
 from cli_log import emit_result
 from container_network_config import container_uses_inspect
 from egress_policy import vm_uses_inspect
+import inspect_arm
 from edit_as_user import EditRefused, edit_copy, editor_argv
 from workload_lib import bundle_file, replace_file_atomically, workload_config_path
 from run_files import workload_service_units
@@ -153,15 +154,21 @@ def rules_only_change(before: dict, after: dict) -> bool:
             and without_rules(before) == without_rules(after))
 
 
-def _apply_rules(name: str) -> bool:
-    """Restart the workload's inspector, whose socket's start step writes
-    the policy document its listener reads once. False where it is not
-    running: it reads the rules when the workload next starts."""
+def _apply_rules(name: str, config: dict) -> bool:
+    """Write the new policy document and restart the listener alone, which
+    reads it once at start. Not the socket: the workload Requires= it, so
+    restarting the socket restarts the workload. The socket keeps its
+    ports and hands them to the new listener. False where the inspector
+    is not running: the document is written when the workload next
+    starts."""
     socket = f"workload-{name}-inspect.socket"
     active = subprocess.run(["systemctl", "is-active", "--quiet", socket])
     if active.returncode != 0:
         return False
-    subprocess.run(["systemctl", "restart", socket], check=True)
+    sub = inspect_arm.VM if vm_uses_inspect(config) else inspect_arm.CONTAINER
+    inspect_arm.write_policy(sub, name, sub.network(config))
+    subprocess.run(["systemctl", "try-restart",
+                    f"workload-{name}-inspect.service"], check=True)
     return True
 
 
@@ -366,7 +373,7 @@ def cmd_edit(args, manager: WorkloadManager):
     if config.enabled and rules_only:
         # Only the egress rules changed: applied at once, by the inspector
         # alone, without a question or a restart of the workload.
-        applied = _apply_rules(config.name)
+        applied = _apply_rules(config.name, config.config)
         if applied:
             print("✓ Rules applied: the inspector restarted with them")
         else:

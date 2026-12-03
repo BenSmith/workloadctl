@@ -2097,8 +2097,12 @@ class CmdEditTomlTest(unittest.TestCase):
             return None
 
         asked = []
+        self.written = []
         with mock.patch.object(cmd_edit, "_ask_yes_no",
-                               side_effect=lambda q: asked.append(q) or False):
+                               side_effect=lambda q: asked.append(q) or False), \
+                mock.patch.object(cmd_edit.inspect_arm, "write_policy",
+                                  side_effect=lambda sub, n, net:
+                                  self.written.append((n, net))):
             code, out, err = self._run(
                 edited_content=self.orig + self.FILTERED + new_tail,
                 extra_run=systemctl, validate_result={"passed": True})
@@ -2110,8 +2114,12 @@ class CmdEditTomlTest(unittest.TestCase):
             'path = "*"\naction = "block"\n')
         self.assertIsNone(code)
         self.assertEqual(asked, [])
-        self.assertIn(["systemctl", "restart", "workload-app-inspect.socket"],
-                      calls)
+        self.assertIn(["systemctl", "try-restart",
+                       "workload-app-inspect.service"], calls)
+        self.assertFalse(any("restart" in c[1] and c[-1].endswith(".socket")
+                             for c in calls), calls)
+        self.assertEqual([n for n, _ in self.written], ["app"])
+        self.assertEqual(len(self.written[0][1]["rule"]), 2)
         self.assertIn("Rules applied", out)
 
     def test_a_rules_only_edit_of_a_stopped_workload_waits_for_its_start(self):
@@ -2120,16 +2128,14 @@ class CmdEditTomlTest(unittest.TestCase):
             'path = "*"\naction = "block"\n', active=False)
         self.assertIsNone(code)
         self.assertEqual(asked, [])
-        self.assertNotIn(["systemctl", "restart", "workload-app-inspect.socket"],
-                         calls)
+        self.assertEqual(self.written, [])
         self.assertIn("next starts", out)
 
     def test_anything_beside_the_rules_asks_as_before(self):
         code, out, calls, asked = self._rules_edit(
             '\n[security]\nprivileged = false\n')
         self.assertEqual(len(asked), 1)
-        self.assertNotIn(["systemctl", "restart", "workload-app-inspect.socket"],
-                         calls)
+        self.assertEqual(self.written, [])
 
     def test_turning_the_filter_on_is_not_a_rules_only_change(self):
         before = tomllib.loads(self.orig + '[network]\nmode = "pasta"\n')

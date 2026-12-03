@@ -392,8 +392,9 @@ egress filter, a credential or a share, answer `n` and run `recreate`
 ([Applying a change](manual/09-operating.md#applying-a-change)).
 A change to the egress rules alone (`rule`, `default` and
 `default_reason` under `[network]` or `[vm.network]`, of a workload
-already filtered) is applied at once without asking: `edit` restarts the
-workload's inspector, which reads the new rules, and nothing else.
+already filtered) is applied at once without asking: `edit` writes the new
+policy and restarts the inspector's listener alone, which reads it; the
+workload and the inspect socket keep running.
 
 **A control file.** `edit <workload> <file>` copies the shipped file from
 the bundle to `/etc/workloads.d/<name>/<file>` (an empty file if the bundle
