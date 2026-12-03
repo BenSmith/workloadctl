@@ -33,6 +33,7 @@ import diagnose_selinux
 import cmd_diagnose         # noqa: E402
 import diagnose_battery     # noqa: E402
 import cmd_edit             # noqa: E402
+import edit_as_user         # noqa: E402
 import provisioning         # noqa: E402
 import cmd_validate         # noqa: E402
 from workloadctl_core import WorkloadConfig, WorkloadManager  # noqa: E402
@@ -1174,7 +1175,8 @@ class EditRestoreTest(unittest.TestCase):
 
         with mock.patch.object(cmd_edit.tempfile, "mkstemp", spy_mkstemp):
             self._run("[workload]\nbroken\n")
-        self.assertEqual(seen, [self.config.parent])
+        # The other is the editor's copy, in edit_as_user.EDIT_DIR.
+        self.assertEqual(seen, [self.config.parent, edit_as_user.EDIT_DIR])
 
     def test_backup_does_not_outlive_the_command(self):
         self._run("[workload]\nbroken\n")
@@ -1914,8 +1916,9 @@ class CmdEditTomlTest(unittest.TestCase):
 
         def run_side_effect(argv, **kw):
             if argv[0] == "myeditor":
+                # The editor is given a copy; the config is written after.
                 if edited_content is not None:
-                    self.cfg_path.write_text(edited_content)
+                    Path(argv[-1]).write_text(edited_content)
                 return mock.Mock(returncode=editor_rc)
             if extra_run is not None:
                 r = extra_run(argv, **kw)
@@ -1962,7 +1965,7 @@ class CmdEditTomlTest(unittest.TestCase):
                     cmd_edit.cmd_edit(ns, self.manager)
 
         self.assertEqual(captured[0][:-1], ["code", "--wait"])
-        self.assertEqual(Path(captured[0][-1]), self.cfg_path)
+        self.assertEqual(Path(captured[0][-1]).parent, edit_as_user.EDIT_DIR)
 
     def test_malformed_editor_falls_back_to_nano(self):
         # Regression: a malformed $EDITOR (unbalanced quote) must not crash
@@ -1981,7 +1984,7 @@ class CmdEditTomlTest(unittest.TestCase):
                     cmd_edit.cmd_edit(ns, self.manager)
 
         self.assertEqual(captured[0][0], "nano")
-        self.assertEqual(Path(captured[0][-1]), self.cfg_path)
+        self.assertEqual(Path(captured[0][-1]).parent, edit_as_user.EDIT_DIR)
         self.assertIn("malformed", err.getvalue())
 
     def test_editor_failure_removes_backup_exits_1(self):
@@ -2032,7 +2035,7 @@ class CmdEditTomlTest(unittest.TestCase):
 
             def run_side_effect(argv, **kw):
                 if argv[0] == "myeditor":
-                    self.cfg_path.write_text(new)
+                    Path(argv[-1]).write_text(new)
                 return mock.Mock(returncode=0)
             out, err = io.StringIO(), io.StringIO()
             code = None

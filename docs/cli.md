@@ -400,6 +400,12 @@ paths, `..` and symbolic links out of the directory are refused.
 returns to the shipped file. See [Changing a bundle's
 files](manual/04-containers.md#changing-a-bundles-files).
 
+**As whom the editor runs.** As sudoedit does: the editor gets a copy in
+`/var/tmp` owned by the user who ran sudo, and runs as that user, so its
+plugins and configuration never run as root. When it exits, root reads the
+copy back, only if it is still that user's own regular file, and writes it
+in place. Run as root without sudo, the editor runs as root.
+
 [↑ top](#workloadctl-command-reference)
 
 ---

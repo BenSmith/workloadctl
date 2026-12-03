@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 from cli_log import emit_result
+from edit_as_user import EditRefused, edit_copy
 from workload_lib import bundle_file, replace_file_atomically, workload_config_path
 from run_files import workload_service_units
 from workloadctl_core import WorkloadConfig, WorkloadManager, require_root
@@ -183,15 +184,24 @@ def _edit_control_file(args, manager: WorkloadManager):
             print(f"  No bundle default — created a new control file: {override}")
         seeded = True
 
-    editor_argv = _editor_argv()
-    result = subprocess.run([*editor_argv, str(override)])
-    if result.returncode != 0:
-        print(f"Editor exited with error code {result.returncode}", file=sys.stderr)
+    before = override.read_bytes()
+    try:
+        code, edited = edit_copy(before, _editor_argv(), prefix=f"{name}-",
+                                 suffix=f"-{Path(rel).name}")
+        if code != 0:
+            print(f"Editor exited with error code {code}", file=sys.stderr)
+    except EditRefused as e:
+        print(f"Error: {e}; nothing was written", file=sys.stderr)
+        edited = None
+    if edited is None:
         # Don't leave a half-seeded override behind on editor failure.
         if seeded:
             override.unlink(missing_ok=True)
             _cleanup_override_dir(config, override)
         sys.exit(1)
+    if edited != before:
+        # Mode and owner carried over, so a seeded script stays executable.
+        replace_file_atomically(override, edited)
 
     # Lazy-override cleanup. An override byte-identical to the bundle default is
     # redundant and would freeze upgrade-tracking, so drop it; likewise an
@@ -265,19 +275,25 @@ def cmd_edit(args, manager: WorkloadManager):
     for signum in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(signum, _exit_on_signal)
 
-    # Open editor
-    editor_argv = _editor_argv()
-    result = subprocess.run(editor_argv + [str(config_path)])
-    if result.returncode != 0:
-        print(f"Editor exited with error code {result.returncode}", file=sys.stderr)
+    # The editor gets a copy, as the user who ran sudo (edit_as_user); the
+    # config is written only once it exits.
+    try:
+        code, edited = edit_copy(original.encode(), _editor_argv(),
+                                 prefix=f"{args.workload}-", suffix=".toml")
+    except EditRefused as e:
+        print(f"Error: {e}; the config was not changed", file=sys.stderr)
+        backup_path.unlink()
+        sys.exit(1)
+    if code != 0 or edited is None:
+        print(f"Editor exited with error code {code}", file=sys.stderr)
         backup_path.unlink()
         sys.exit(1)
 
-    # Check if file changed
-    if config_path.read_text() == backup_path.read_text():
+    if edited == original.encode():
         print("No changes made")
         backup_path.unlink()
         return
+    replace_file_atomically(config_path, edited)
 
     print()
     print("Config changed. Validating...")
