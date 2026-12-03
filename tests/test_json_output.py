@@ -162,23 +162,22 @@ _SHOW_INACTIVE = (
 
 
 class TestUnknownWorkloadJson(unittest.TestCase):
-    """status, health and info --json of a workload that is not there say
-    so in JSON, as doctor and validate do, not only on stderr."""
+    """status, health and info --json of a workload that is not there
+    could not run: nothing on stdout, why on stderr, exit 1."""
 
-    def test_each_reports_it_in_json(self):
+    def test_each_prints_nothing_on_stdout(self):
         for name, cmd in (("status", cmd_inspect.cmd_status),
                           ("health", cmd_health.cmd_health),
                           ("info", cmd_info.cmd_info)):
             with self.subTest(name), _WorkloadDir(MINIMAL_TOML, 'test-wl'):
                 args = _args(workload='nosuch', json=True, files=False)
-                buf = io.StringIO()
-                with patch('sys.stdout', buf), self.assertRaises(SystemExit) as raised:
+                out, err = io.StringIO(), io.StringIO()
+                with patch('sys.stdout', out), patch('sys.stderr', err), \
+                        self.assertRaises(SystemExit) as raised:
                     cmd(args, WorkloadManager())
                 self.assertEqual(raised.exception.code, 1)
-                data = json.loads(buf.getvalue())
-                self.assertEqual(data['workload'], 'nosuch')
-                self.assertFalse(data['passed'])
-                self.assertIn('Config not found', data['error'])
+                self.assertEqual(out.getvalue(), '')
+                self.assertIn('Config not found', err.getvalue())
 
 
 class TestStatusJson(unittest.TestCase):
@@ -1114,8 +1113,8 @@ class TestBackupJson(unittest.TestCase):
     def test_all_isolates_backup_error(self):
         # A BackupError on one workload (e.g. a VM with an unreachable QMP
         # monitor) must NOT abort the whole --all run: the others still get
-        # backed up, the failure is reported under 'failed', and the command
-        # exits nonzero.
+        # backed up, the failure is listed under 'failures' with 'failed'
+        # true, and the command exits nonzero.
         def fake_backup(config, output, consistency, quiet=False):
             if config.name == 'test-vm':
                 raise substrate.BackupError("QMP unreachable for VM 'test-vm'")
@@ -1135,8 +1134,8 @@ class TestBackupJson(unittest.TestCase):
 
         backed_up = {b['workload'] for b in data['backups']}
         self.assertEqual(backed_up, {'test-wl'})  # the good one still ran
-        self.assertIn('failed', data)
-        failed = {f['workload'] for f in data['failed']}
+        self.assertIs(data['failed'], True)
+        failed = {f['workload'] for f in data['failures']}
         self.assertEqual(failed, {'test-vm'})
 
     def test_all_output_file_rejected(self):
