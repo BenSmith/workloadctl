@@ -36,8 +36,12 @@ def image_created(info: dict) -> datetime | None:
 
 
 def image_age_check(name, check_name, image, pull, info, now=None):
-    """(check, passed, message, fix) for one image's age, or None when
-    podman gives no build time to judge it by."""
+    """(check, passed, message, fix, warning) for one image's age, or None
+    when podman gives no build time to judge it by.
+
+    An old image is a warning, never a failure: it is not a fault in the
+    workload, and an image pinned to a release stays as old as that release
+    however often it is pulled."""
     created = image_created(info)
     if created is None:
         return None
@@ -46,12 +50,28 @@ def image_age_check(name, check_name, image, pull, info, now=None):
     when = created.date().isoformat()
     if days <= IMAGE_STALE_DAYS:
         return (check_name, True, f"Image {image} built {days} days ago ({when})",
-                None)
-    if pull == "never":
-        fix = (f"Rebuild it: workloadctl build {name}, "
-               f"then workloadctl recreate {name}")
-    else:
-        fix = f"Pull a newer one: workloadctl update {name}"
-    return (check_name, False,
+                None, False)
+    return (check_name, True,
             f"Image {image} built {days} days ago ({when}), past "
-            f"{IMAGE_STALE_DAYS}", fix)
+            f"{IMAGE_STALE_DAYS}", _stale_fix(name, image, pull), True)
+
+
+def _stale_fix(name, image, pull):
+    """How to get a newer image: rebuild a built one, change a digest, and
+    for a tag either pull again or, if the tag names one release, change it."""
+    if pull == "never":
+        return (f"Rebuild it: workloadctl build {name}, "
+                f"then workloadctl recreate {name}")
+    if "@" in image:
+        return (f"It is pinned by digest: change the image in the TOML "
+                f"(workloadctl edit {name}), then workloadctl update {name}")
+    tag = _tag(image)
+    return (f"Pull a newer one: workloadctl update {name}. If the tag {tag!r} "
+            f"names one release, update pulls the same image: change the tag "
+            f"in the TOML (workloadctl edit {name}) first")
+
+
+def _tag(image):
+    """The image reference's tag, or "latest" when it names none."""
+    last = image.rsplit("/", 1)[-1]
+    return last.rsplit(":", 1)[1] if ":" in last else "latest"

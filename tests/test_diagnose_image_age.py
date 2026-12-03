@@ -51,26 +51,44 @@ class Reading(unittest.TestCase):
 
 class Judging(unittest.TestCase):
 
-    def test_a_fresh_image_passes(self):
-        name, passed, message, fix = image_age_check(
-            "app", "image_current", "img", "missing",
-            {"Created": stamp(IMAGE_STALE_DAYS - 1)}, now=NOW)
+    def judge(self, image, pull, days):
+        return image_age_check("app", "image_current", image, pull,
+                               {"Created": stamp(days)}, now=NOW)
+
+    def test_a_fresh_image_passes_without_a_warning(self):
+        _, passed, _, fix, warning = self.judge("img", "missing",
+                                                IMAGE_STALE_DAYS - 1)
         self.assertTrue(passed)
+        self.assertFalse(warning)
         self.assertIsNone(fix)
 
-    def test_a_stale_pulled_image_says_update(self):
-        name, passed, message, fix = image_age_check(
-            "app", "image_current", "img", "missing",
-            {"Created": stamp(IMAGE_STALE_DAYS + 2)}, now=NOW)
-        self.assertFalse(passed)
+    def test_an_old_image_is_a_warning_not_a_failure(self):
+        _, passed, message, _, warning = self.judge("img", "missing",
+                                                    IMAGE_STALE_DAYS + 2)
+        self.assertTrue(passed)
+        self.assertTrue(warning)
         self.assertIn(f"{IMAGE_STALE_DAYS + 1} days", message)
-        self.assertEqual(fix, "Pull a newer one: workloadctl update app")
 
-    def test_a_stale_built_image_says_build(self):
-        _, passed, _, fix = image_age_check(
-            "app", "image_current", "img", "never",
-            {"Created": stamp(400)}, now=NOW)
-        self.assertFalse(passed)
+    def test_an_old_tagged_image_says_update_or_change_the_tag(self):
+        _, _, _, fix, _ = self.judge(
+            "docker.io/vendor/exporter:1.15.1", "missing", 90)
+        self.assertIn("workloadctl update app", fix)
+        self.assertIn("'1.15.1'", fix)
+        self.assertIn("change the tag", fix)
+
+    def test_an_untagged_image_is_latest(self):
+        _, _, _, fix, _ = self.judge("registry:5000/vendor/app", "missing", 90)
+        self.assertIn("'latest'", fix)
+
+    def test_an_old_digest_says_change_the_image(self):
+        _, _, _, fix, _ = self.judge("docker.io/vendor/app@sha256:" + "0" * 64,
+                                     "always", 90)
+        self.assertIn("pinned by digest", fix)
+        self.assertIn("workloadctl edit app", fix)
+
+    def test_an_old_built_image_says_build(self):
+        _, passed, _, fix, warning = self.judge("img", "never", 400)
+        self.assertTrue(passed and warning)
         self.assertIn("workloadctl build app", fix)
 
 
@@ -108,13 +126,15 @@ class Wiring(unittest.TestCase):
             self.enterContext(mock.patch.object(
                 module, "service_active", return_value=(False, "inactive")))
 
-    def test_an_old_image_fails_the_check(self):
+    def test_an_old_image_warns_and_fails_nothing(self):
         checks, _ = diagnose_battery.collect_diagnose_checks(
             WorkloadConfig("app"), self.manager)
         by_name = {c["check"]: c for c in checks}
         self.assertIn("image_current", by_name)
-        self.assertFalse(by_name["image_current"]["passed"])
-        self.assertIn("workloadctl update app", by_name["image_current"]["fix"])
+        current = by_name["image_current"]
+        self.assertTrue(current["passed"])
+        self.assertIs(current["warning"], True)
+        self.assertIn("workloadctl update app", current["fix"])
 
 
 if __name__ == "__main__":

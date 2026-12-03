@@ -891,7 +891,7 @@ target, restarts the workload, checks that it came back up, and puts it back
 on the previous image if it did not
 ([Updating container images](09-operating.md#updating-container-images)).
 A running workload keeps the image it was created from until `update` or
-`recreate` replaces its container. `workloadctl diagnose` reports an image
+`recreate` replaces its container. `workloadctl diagnose` warns of an image
 built more than 30 days ago.
 
 `"never"` means never from a registry, not never changing: an image you

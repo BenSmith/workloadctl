@@ -626,7 +626,7 @@ def _image_checks(config, manager, _check, podman_read):
 
 
 def _image_age_checks(config, manager, _check, podman_read):
-    """Each present image's age: stale past IMAGE_STALE_DAYS."""
+    """Each present image's age: a warning past IMAGE_STALE_DAYS."""
     podman = manager.podman(config)
     for cname, image, pull in config.container_specs():
         ok, info = podman_read(podman.image_info, image)
@@ -636,7 +636,8 @@ def _image_age_checks(config, manager, _check, podman_read):
                       else "image_current")
         result = image_age_check(config.name, check_name, image, pull, info)
         if result:
-            _check(*result)
+            check, passed, message, fix, warning = result
+            _check(check, passed, message, fix=fix, warning=warning)
 
 
 def _image_shift_checks(config, manager, _check, podman_read):

@@ -128,7 +128,7 @@ The checks, in the order they print:
 | `gpu_selinux` | an NVIDIA GPU is requested and nothing grants its device nodes; it warns, and passes, when only the older blanket `container_use_devices` boolean does | [SELinux denials](#selinux-denials) |
 | `selinux_labels` | the workload's directory is wrongly labelled, or the rule that labels it is missing | [SELinux denials](#selinux-denials) |
 | `vm_socket_dir_selinux`, `vm_provisioning`, `vm_guest_clock` | a VM's runtime directory is mislabelled, its cloud-init failed, or its clock is out | [VMs](#vms) |
-| `image_available`, `image_current` | an image is missing, or older than 30 days | [Images](#images) |
+| `image_available`, `image_current` | an image is missing; `image_current` warns, and passes, when one is older than 30 days | [Images](#images) |
 | `service_file`, `config_current`, `units_current` | the units are missing, older than the TOML, or from another version | [Starting](#starting) |
 | `host_artifact[...]` | something the workload's setup script installed is missing or failing | [Starting](#starting) |
 | `bundle_shadowing` | warns, and passes, when a file in `/etc/workloadctl/bundles/<bundle>/` has the same path as a shipped one and so no longer follows package updates; its fix compares the two trees, and deleting the local file makes it follow the package again | [Containers](04-containers.md#changing-a-bundles-files) |
@@ -359,10 +359,14 @@ themselves. The check runs for container workloads only.
 
 ### diagnose says an image is too old
 
-`image_current` fails for an image built more than 30 days ago, so `doctor`
-counts it as a problem even though the workload runs. The image's known
+`image_current` warns for an image built more than 30 days ago. It passes,
+so `doctor` still reads `HEALTHY`, with the warning counted, because an old
+image is not a fault in the workload; but the image's known
 vulnerabilities only grow while it sits. `sudo workloadctl update <name>`
-pulls a newer one; for an image you build, `build` and then `recreate`.
+pulls a newer one. An image pinned to one release, such as `:1.15.1` or a
+`@sha256:` digest, stays as old as that release however often it is
+pulled: change the tag or digest in the TOML (`workloadctl edit <name>`),
+then update. For an image you build, `build` and then `recreate`.
 
 ## Permissions and ID maps
 
