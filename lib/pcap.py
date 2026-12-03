@@ -526,9 +526,14 @@ def tcpdump_argv(uid: int, snaplen: int, *, write: str | None = None,
         argv += ["-W", str(file_count)]
     if rotate_seconds:
         argv += ["-G", str(rotate_seconds)]
-    if bpf:
-        argv += list(bpf)
-    return argv
+    return argv + filter_words(bpf)
+
+
+def filter_words(bpf: list[str] | None) -> list[str]:
+    """The filter's words for the end of a tcpdump argv, after `--`: tcpdump
+    runs as root, and without it a word such as `-w /x` or `-z cmd` would be
+    read as one of its options rather than as part of the expression."""
+    return ["--", *bpf] if bpf else []
 
 
 # --- the guest-side vantage: filter-dump over QMP ---

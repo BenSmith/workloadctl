@@ -8,7 +8,7 @@ assumed.
 import subprocess
 
 from helper_main import log, run
-from pcap import VANTAGE_GUEST
+from pcap import VANTAGE_GUEST, filter_words
 from podman import Podman
 from workload_lib import workload_home_dir
 
@@ -73,7 +73,6 @@ def container_reader(name: str, plan: dict, path: str | None) -> subprocess.Pope
     # -U flushes only a -w file; a decode to the unit's journal needs -l to
     # arrive a line at a time (see tcpdump_argv).
     argv += ["-w", path] if path else ["-l"]
-    if plan.get("bpf"):
-        argv += list(plan["bpf"])
+    argv += filter_words(plan.get("bpf"))
     log(f"  {' '.join(argv)}")
     return subprocess.Popen(argv)

@@ -392,6 +392,13 @@ class TestHostVantageRules(unittest.TestCase):
         pcap too, so both vantages agree on the format."""
         self.assertNotIn("--pcap-ng", tcpdump_argv(10003, 1500))
 
+    def test_a_filter_word_is_never_an_option(self):
+        """tcpdump runs as root: `-z cmd` among the filter's words would be
+        its post-rotate command, not part of an expression."""
+        argv = tcpdump_argv(10003, 1500, bpf=["-z", "/tmp/x", "port", "443"])
+        self.assertEqual(argv[-5:], ["--", "-z", "/tmp/x", "port", "443"])
+        self.assertNotIn("--", tcpdump_argv(10003, 1500))
+
 
 class TestGuestVantageObject(unittest.TestCase):
     def test_maxlen_carries_the_snaplen(self):
@@ -1137,9 +1144,9 @@ class TestContainerReaderBuffering(unittest.TestCase):
     """The container's guest vantage runs its own tcpdump, so it needs -l for
     a decode as the host reader does."""
 
-    def _argv(self, path):
+    def _argv(self, path, bpf=()):
         import pcap_container_tap
-        plan = {"snaplen": {VANTAGE_GUEST: 1500}, "bpf": []}
+        plan = {"snaplen": {VANTAGE_GUEST: 1500}, "bpf": list(bpf)}
         with mock.patch.object(pcap_container_tap, "container_netns_pid",
                                return_value=4242), \
              mock.patch.object(pcap_container_tap, "container_interface",
@@ -1156,6 +1163,11 @@ class TestContainerReaderBuffering(unittest.TestCase):
         argv = self._argv("/var/tmp/fj.pcap")
         self.assertNotIn("-l", argv)
         self.assertEqual(argv[argv.index("-w") + 1], "/var/tmp/fj.pcap")
+
+    def test_a_filter_word_is_never_an_option(self):
+        argv = self._argv(None, ["-w", "/etc/x", "tcp"])
+        self.assertEqual(argv[-4:], ["--", "-w", "/etc/x", "tcp"])
+        self.assertNotIn("--", self._argv(None))
 
 
 class TestTheHelperEndsAtTheDuration(unittest.TestCase):

@@ -1136,7 +1136,8 @@ bridge-mode workload, name the container for a guest capture as
 `<workload>/<container>`.
 
 A filter expression works only on a container's guest vantage, which is an
-ordinary packet capture. The host vantage reads an nflog device, for which no
+ordinary packet capture. Its words go to tcpdump after `--`, so each is part
+of the expression and none is read as a tcpdump option. The host vantage reads an nflog device, for which no
 filter can be compiled, and a VM's guest vantage is a QEMU dump that takes
 only a file and a length; it cannot honour `-Q` or rotate either. A request
 that applies a filter, a direction or rotation to a vantage that cannot honour
