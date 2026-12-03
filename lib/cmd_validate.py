@@ -8,6 +8,7 @@ it never mutates a workload.
 """
 import grp
 import json
+import os
 import threading
 from pathlib import Path
 import sys
@@ -40,6 +41,7 @@ from validation import (
 )
 from secrets_template import (auto_detect_credentials, CREDSTORE_DIR,
                              find_inlined_secrets)
+from podman import PodmanError
 from workloadctl_core import (
     WorkloadConfig,
     WorkloadManager,
@@ -109,6 +111,41 @@ def _userns_map_conflicts(config: dict, uid: int, name: str) -> list[str]:
         found += [m for m in host_id_conflicts(security, uid, extra_groups,
                                                name, cdi) if m not in found]
     return found
+
+
+# podman's own --network values; anything else is a network's name. Each may
+# take options after a colon (pasta:--opt, ns:/path, container:NAME).
+PODMAN_NETWORK_MODES = frozenset({
+    "pasta", "host", "none", "slirp4netns", "bridge", "private", "ns",
+    "container",
+})
+
+
+def network_mode_warning(config: WorkloadConfig, manager: WorkloadManager) -> str:
+    """A warning where [network].mode names a podman network the workload
+    user has none of: a typo, such as "psta", that would otherwise surface
+    only when podman fails to start the container.
+
+    A name is allowed (one the workload user created), so this is a warning,
+    and asked only where it can be answered: as root, for a user that
+    exists, and of a single or pod workload (bridge mode never reads the key).
+    """
+    if config.is_vm or config.mode == "bridge":
+        return ""
+    mode = (config.config.get("network") or {}).get("mode", "pasta")
+    if not isinstance(mode, str) or mode.split(":", 1)[0] in PODMAN_NETWORK_MODES:
+        return ""
+    if os.geteuid() != 0 or not manager.user_exists(config):
+        return ""
+    try:
+        if manager.podman(config).network_exists(mode):
+            return ""
+    except (PodmanError, OSError):
+        return ""
+    return (f"[network] mode {mode!r} is not one of podman's modes "
+            f"({', '.join(sorted(PODMAN_NETWORK_MODES))}), so it is taken as "
+            f"the name of a podman network, and {config.username} has none "
+            f"by that name: the container will not start until it does")
 
 
 def validate_single(config: WorkloadConfig, manager: WorkloadManager, json_mode=False) -> dict:
@@ -599,6 +636,10 @@ def validate_single(config: WorkloadConfig, manager: WorkloadManager, json_mode=
             for message in _userns_map_conflicts(config.config, uid,
                                                  config.name):
                 _warn("userns_maps", message, passed=False)
+
+    message = network_mode_warning(config, manager)
+    if message:
+        _warn("network_mode", message, passed=False)
 
     errors = sum(1 for c in checks if c["severity"] == "error")
     warnings = sum(1 for c in checks if c["severity"] == "warning")

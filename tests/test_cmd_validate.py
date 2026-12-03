@@ -557,6 +557,59 @@ class ValidateUsernsMapsTest(unittest.TestCase):
         self.assertEqual(rows, [])
 
 
+class NetworkModeTest(unittest.TestCase):
+    """[network] mode that is not one of podman's is a network's name, and
+    is warned of where the workload user has no network by that name."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(
+            workload_lib, "WORKLOAD_CONFIG_DIR", self.tmp))
+        self.enterContext(mock.patch.object(cmd_validate.os, "geteuid",
+                                            return_value=0))
+
+    def _warning(self, mode, *, exists=False, user=True, mode_key="single"):
+        name = "clitest-net"
+        (self.tmp / name).mkdir(exist_ok=True)
+        toml = (f'[workload]\nname = "{name}"\n'
+                '[container]\nimage = "localhost/a:latest"\n')
+        if mode is not None:
+            toml += f'[network]\nmode = "{mode}"\n'
+        (self.tmp / name / "workload.toml").write_text(toml)
+        config = WorkloadConfig(name)
+        manager = mock.Mock(spec=WorkloadManager)
+        manager.user_exists.return_value = user
+        manager.podman.return_value.network_exists.return_value = exists
+        return cmd_validate.network_mode_warning(config, manager), manager
+
+    def test_a_name_the_user_has_no_network_by_is_warned_of(self):
+        message, manager = self._warning("psta")
+        self.assertIn("'psta' is not one of podman's modes", message)
+        manager.podman.return_value.network_exists.assert_called_once_with("psta")
+
+    def test_a_network_the_user_has_is_not(self):
+        self.assertEqual(self._warning("mynet", exists=True)[0], "")
+
+    def test_podman_s_own_modes_are_not_asked_of_podman(self):
+        for mode in (None, "pasta", "pasta:--map-gw", "host", "none",
+                     "slirp4netns", "ns:/run/netns/x"):
+            with self.subTest(mode=mode):
+                message, manager = self._warning(mode)
+                self.assertEqual(message, "")
+                manager.podman.assert_not_called()
+
+    def test_before_the_first_enable_nothing_is_asked(self):
+        message, manager = self._warning("psta", user=False)
+        self.assertEqual(message, "")
+        manager.podman.assert_not_called()
+
+    def test_without_root_nothing_is_asked(self):
+        with mock.patch.object(cmd_validate.os, "geteuid", return_value=1000):
+            message, manager = self._warning("psta")
+        self.assertEqual(message, "")
+        manager.podman.assert_not_called()
+
+
 class WarningPassedFlagTest(unittest.TestCase):
     """Every `_warn` site's `passed` value, pinned as one table.
 
@@ -601,6 +654,7 @@ class WarningPassedFlagTest(unittest.TestCase):
         "vm_mac_collision": False,
         "subgid_delegations": False,
         "userns_maps": False,
+        "network_mode": False,
     }
 
     @staticmethod
