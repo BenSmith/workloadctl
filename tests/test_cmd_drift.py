@@ -328,6 +328,12 @@ class WhatWasNotComparedTest(_Staged):
             self.assertTrue(any("Cannot declare" in e for e in refused["errors"]))
             self.assertTrue(report["drifted"])
             self.assertIn("the generator refused bad's TOML", err)
+            # Said once, though the generator gives the same parse error.
+            why = refused["errors"][-1].split(": ", 1)[-1]
+            with mock.patch.object(cmd_drift, "_refusals", lambda *a: {
+                    "bad": [f"ERROR processing x: {why}"]}):
+                report, _ = self._report()
+            self.assertEqual(len(report["refused"][0]["errors"]), 1)
             # doctor's call, with no dict, is still loud.
             with self.assertRaises(cmd_drift.UnreadableToml):
                 cmd_drift.collect_policy_drift("bad")

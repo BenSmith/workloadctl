@@ -389,7 +389,9 @@ def cmd_drift(args, manager):
     # bad TOML is not a false all-clear.
     for name, said in unreadable.items():
         errors = refused.setdefault(name, [])
-        if said not in errors:
+        # Once: the generator's own line already gives the parse error.
+        why = said.split(": ", 1)[-1]
+        if not any(why in e for e in errors):
             errors.append(said)
     unread = unread_policy_dirs(workload_name)
 
