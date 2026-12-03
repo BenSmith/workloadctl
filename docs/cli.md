@@ -388,6 +388,10 @@ its setup unit too, which renders a new seed). It does not run a
 container's setup step; for a pet container, or a change that adds an
 egress filter, a credential or a share, answer `n` and run `recreate`
 ([Applying a change](manual/09-operating.md#applying-a-change)).
+A change to the egress rules alone (`rule`, `default` and
+`default_reason` under `[network]` or `[vm.network]`, of a workload
+already filtered) is applied at once without asking: `edit` restarts the
+workload's inspector, which reads the new rules, and nothing else.
 
 **A control file.** `edit <workload> <file>` copies the shipped file from
 the bundle to `/etc/workloads.d/<name>/<file>` (an empty file if the bundle

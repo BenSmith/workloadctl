@@ -2082,6 +2082,63 @@ class CmdEditTomlTest(unittest.TestCase):
         self.assertIsNone(code)
         self.assertIn("Changes applied", out)
 
+    FILTERED = ('[network]\nmode = "pasta"\n\n[[network.rule]]\nmethod = "GET"\n'
+                'host = "a.example"\npath = "*"\naction = "allow"\n')
+
+    def _rules_edit(self, new_tail, *, active=True):
+        (self.tmp / "app" / ".enabled").touch()
+        self.cfg_path.write_text(self.orig + self.FILTERED)
+        calls = []
+
+        def systemctl(argv, **kw):
+            calls.append(list(argv))
+            if argv[:2] == ["systemctl", "is-active"]:
+                return mock.Mock(returncode=0 if active else 3)
+            return None
+
+        asked = []
+        with mock.patch.object(cmd_edit, "_ask_yes_no",
+                               side_effect=lambda q: asked.append(q) or False):
+            code, out, err = self._run(
+                edited_content=self.orig + self.FILTERED + new_tail,
+                extra_run=systemctl, validate_result={"passed": True})
+        return code, out, calls, asked
+
+    def test_a_rules_only_edit_restarts_the_inspector_without_asking(self):
+        code, out, calls, asked = self._rules_edit(
+            '\n[[network.rule]]\nmethod = "*"\nhost = "b.example"\n'
+            'path = "*"\naction = "block"\n')
+        self.assertIsNone(code)
+        self.assertEqual(asked, [])
+        self.assertIn(["systemctl", "restart", "workload-app-inspect.socket"],
+                      calls)
+        self.assertIn("Rules applied", out)
+
+    def test_a_rules_only_edit_of_a_stopped_workload_waits_for_its_start(self):
+        code, out, calls, asked = self._rules_edit(
+            '\n[[network.rule]]\nmethod = "*"\nhost = "b.example"\n'
+            'path = "*"\naction = "block"\n', active=False)
+        self.assertIsNone(code)
+        self.assertEqual(asked, [])
+        self.assertNotIn(["systemctl", "restart", "workload-app-inspect.socket"],
+                         calls)
+        self.assertIn("next starts", out)
+
+    def test_anything_beside_the_rules_asks_as_before(self):
+        code, out, calls, asked = self._rules_edit(
+            '\n[security]\nprivileged = false\n')
+        self.assertEqual(len(asked), 1)
+        self.assertNotIn(["systemctl", "restart", "workload-app-inspect.socket"],
+                         calls)
+
+    def test_turning_the_filter_on_is_not_a_rules_only_change(self):
+        before = tomllib.loads(self.orig + '[network]\nmode = "pasta"\n')
+        after = tomllib.loads(self.orig + self.FILTERED)
+        self.assertFalse(cmd_edit.rules_only_change(before, after))
+        self.assertTrue(cmd_edit.rules_only_change(
+            after, tomllib.loads(self.orig + self.FILTERED.replace(
+                '"allow"', '"block"'))))
+
     def test_file_arg_dispatches_to_control_file_edit(self):
         ns = argparse.Namespace(workload="app", file="Containerfile", yes=False)
         with mock.patch.object(cmd_edit, "_edit_control_file") as ecf:

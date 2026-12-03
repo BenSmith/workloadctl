@@ -7,6 +7,7 @@ from the pre-edit copy. Control-file names are checked against traversal and
 symlink escape before anything is opened.
 """
 import atexit
+import copy
 import os
 from pathlib import Path
 import shlex
@@ -15,8 +16,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 from cli_log import emit_result
+from container_network_config import container_uses_inspect
+from egress_policy import vm_uses_inspect
 from edit_as_user import EditRefused, edit_copy
 from workload_lib import bundle_file, replace_file_atomically, workload_config_path
 from run_files import workload_service_units
@@ -119,6 +123,47 @@ def _print_control_file_next_steps(config: WorkloadConfig, rel: str) -> None:
     else:
         print(f"    Apply changes:          sudo workloadctl recreate {config.name}")
     print(f"    Revert to the bundle:   sudo rm {config.override_dir / rel}")
+
+
+# What the inspector's policy document is rendered from, and nothing else
+# reads: a change to these alone is applied by restarting the inspector.
+RULE_KEYS = ("rule", "default", "default_reason")
+
+
+def _network_tables(config: dict) -> list:
+    return [t for t in (config.get("network"),
+                        (config.get("vm") or {}).get("network"))
+            if isinstance(t, dict)]
+
+
+def rules_only_change(before: dict, after: dict) -> bool:
+    """Whether the TOML changed in its egress rules alone, of a workload
+    filtered before and after: a filter turned on or off is a recreate's,
+    as is anything else changed beside the rules."""
+    def filtered(config):
+        return container_uses_inspect(config) or vm_uses_inspect(config)
+
+    def without_rules(config):
+        config = copy.deepcopy(config)
+        for table in _network_tables(config):
+            for key in RULE_KEYS:
+                table.pop(key, None)
+        return config
+
+    return (before != after and filtered(before) and filtered(after)
+            and without_rules(before) == without_rules(after))
+
+
+def _apply_rules(name: str) -> bool:
+    """Restart the workload's inspector, whose socket's start step writes
+    the policy document its listener reads once. False where it is not
+    running: it reads the rules when the workload next starts."""
+    socket = f"workload-{name}-inspect.socket"
+    active = subprocess.run(["systemctl", "is-active", "--quiet", socket])
+    if active.returncode != 0:
+        return False
+    subprocess.run(["systemctl", "restart", socket], check=True)
+    return True
 
 
 def _editor_argv() -> list:
@@ -328,7 +373,20 @@ def cmd_edit(args, manager: WorkloadManager):
     print()
 
     applied = False
-    if config.enabled:
+    try:
+        rules_only = rules_only_change(tomllib.loads(original), config.config)
+    except tomllib.TOMLDecodeError:
+        rules_only = False
+    if config.enabled and rules_only:
+        # Only the egress rules changed: applied at once, by the inspector
+        # alone, without a question or a restart of the workload.
+        applied = _apply_rules(config.name)
+        if applied:
+            print("✓ Rules applied: the inspector restarted with them")
+        else:
+            print("✓ Rules saved: the inspector reads them when the "
+                  "workload next starts")
+    elif config.enabled:
         if getattr(args, "yes", False):
             print("Apply changes and restart workload? [y/N] y")
             apply = True
