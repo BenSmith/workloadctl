@@ -1074,7 +1074,10 @@ warning)`), but it does not change the exit status. It changes nothing. It
 exits 0 when it finds no problem and 1 when it finds one, including a TOML
 that cannot be loaded, which it explains in one line. A masked workload is
 reported as such, with exit 0. `--json` prints the whole report as one
-object, with the number of warnings in `overall.warnings`. See
+object, with the number of warnings in `overall.warnings`. Its
+`egress.written_at` is when the inspector last wrote the counters, as a
+Unix time, or null; the inspector rewrites them every 30 seconds, so they
+are as of then. See
 [doctor: everything at
 once](manual/10-troubleshooting.md#doctor-everything-at-once).
 

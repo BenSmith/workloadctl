@@ -504,5 +504,21 @@ class DocumentedMetricTest(unittest.TestCase):
             self.NON_FIGURE_SERIES & {f.metric for f in fig.FIGURES}, set())
 
 
+class WrittenAtTest(unittest.TestCase):
+
+    def test_a_number_is_the_time(self):
+        self.assertEqual(fig.written_at({"written_at": 12}), 12.0)
+
+    def test_anything_else_is_none(self):
+        for status in (None, {}, {"written_at": True}, {"written_at": "1"}):
+            self.assertIsNone(fig.written_at(status))
+
+    def test_an_age_reads_in_the_unit_that_suits_it(self):
+        self.assertEqual(fig.age_text(-3), "0 s")
+        self.assertEqual(fig.age_text(119), "119 s")
+        self.assertEqual(fig.age_text(600), "10 min")
+        self.assertEqual(fig.age_text(3 * 3600), "3 h")
+
+
 if __name__ == "__main__":
     unittest.main()

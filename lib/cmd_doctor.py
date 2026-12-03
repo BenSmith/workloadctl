@@ -12,6 +12,7 @@ this graph transitively — cmd_diagnose imports the same reporter.)
 import json
 import subprocess
 import sys
+import time
 
 from diagnose_battery import collect_diagnose_checks, warning_count_text
 from cmd_drift import collect_drift, collect_policy_drift
@@ -19,12 +20,14 @@ from cmd_validate import report_config_load_failure
 from substrate import get_substrate
 from diagnose_inspect import inspect_digest_short
 from inspect_figures import (
+    age_text,
     drop_reasons,
     figure_lines,
     figures,
     policy_digest,
     read_inspect_status,
     read_resolve_status,
+    written_at,
 )
 from workload_lib import WORKLOADCTL_VERSION, workload_config_path
 from run_files import (
@@ -228,6 +231,8 @@ def cmd_doctor(args, manager):
         resolve = read_resolve_status(name)
         egress = {
             "status_present": status is not None,
+            # The counters are as of this write, not of the report.
+            "written_at": written_at(status),
             "policy_digest": policy_digest(status),
             "figures": figures(status, resolve),
             "drop_reasons": drop_reasons(status),
@@ -367,6 +372,9 @@ def cmd_doctor(args, manager):
             digest = egress["policy_digest"]
             if digest:
                 print(f"  · enforcing policy {inspect_digest_short(digest)}")
+            if egress["written_at"] is not None:
+                age = age_text(time.time() - egress["written_at"])
+                print(f"  · counters as of {age} ago")
             for line in figure_lines(egress["figures"],
                                      egress["drop_reasons"]):
                 print(line)

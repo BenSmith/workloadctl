@@ -354,6 +354,27 @@ def policy_digest(status) -> str:
     return value if isinstance(value, str) else ""
 
 
+def written_at(status) -> float | None:
+    """When the inspector last wrote its status document, as a Unix time, or
+    None when it says nothing usable. It rewrites the document on a period,
+    so the counters are only as fresh as this."""
+    value = (status or {}).get("written_at")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def age_text(seconds: float) -> str:
+    """An age for a person: seconds under two minutes, then minutes, then
+    hours."""
+    seconds = max(0, int(seconds))
+    if seconds < 120:
+        return f"{seconds} s"
+    if seconds < 7200:
+        return f"{seconds // 60} min"
+    return f"{seconds // 3600} h"
+
+
 def figure_lines(figs: dict, reasons: dict | None = None) -> list:
     """The figures as indented lines for a person, grouped, in table order.
 

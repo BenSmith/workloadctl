@@ -384,6 +384,30 @@ class DoctorReportTest(unittest.TestCase):
         self.assertIsNone(_json.loads(out_off)["egress"])
         self.assertIsNotNone(_json.loads(out_on)["egress"])
 
+    def _run_with_status(self, status, json_mode=False):
+        self.substrate.uses_inspect.return_value = True
+        with mock.patch.object(cmd_doctor, "_unit_rows", lambda config: []), \
+             mock.patch.object(cmd_doctor, "read_inspect_status",
+                               lambda name: status), \
+             mock.patch.object(cmd_doctor, "read_resolve_status",
+                               lambda name: None), \
+             mock.patch.object(cmd_doctor.time, "time", lambda: 1000.0):
+            return self._run(json_mode=json_mode)
+
+    def test_the_counters_say_when_they_were_written(self):
+        _, out = self._run_with_status({"written_at": 955.5}, json_mode=True)
+        import json as _json
+        self.assertEqual(_json.loads(out)["egress"]["written_at"], 955.5)
+        _, text = self._run_with_status({"written_at": 955.5})
+        self.assertIn("counters as of 44 s ago", text)
+
+    def test_a_status_without_a_time_says_none(self):
+        _, out = self._run_with_status({}, json_mode=True)
+        import json as _json
+        self.assertIsNone(_json.loads(out)["egress"]["written_at"])
+        _, text = self._run_with_status({"written_at": "soon"})
+        self.assertNotIn("counters as of", text)
+
 
 class UnitRowsTest(unittest.TestCase):
     """_unit_rows against fake run-files and a mocked systemctl."""
