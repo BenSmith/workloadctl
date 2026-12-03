@@ -1297,6 +1297,7 @@ Archive a workload's `data/`, its TOML and the secrets it references.
 ```
 sudo workloadctl backup [--json] [--consistency {cold,crash}] [-o PATH] <workload>
 sudo workloadctl backup --all [--json] [--consistency {cold,crash}] [-o DIR]
+sudo workloadctl backup --list [--json] [<workload>]
 ```
 
 | Option | Description |
@@ -1305,6 +1306,7 @@ sudo workloadctl backup --all [--json] [--consistency {cold,crash}] [-o DIR]
 | `-o`, `--output PATH` | A file to write, or a directory to write into; with `--all`, a directory (default: `/var/lib/workloads/backups/`) |
 | `--consistency {cold,crash}` | `cold` (default) stops the workload for the copy and starts it again; `crash` copies it running, pausing a VM's vCPUs through QMP for the copy |
 | `--json` | Print the archives and their sizes as JSON instead of progress |
+| `--list` | List the archives in `/var/lib/workloads/backups/`, of the workload if one is named, newest first; back up nothing |
 
 An archive is named `<name>-<YYYYmmdd-HHMMSS>.tar.zst` unless `--output`
 names a file. It holds the TOML, the sealed secrets its TOML references,
@@ -1318,7 +1320,11 @@ warning naming each mount.
 `--json` prints `{"backups": [...]}`, each with `workload`, `archive` and
 `size_bytes`, plus `failed` (each `workload` and `error`) when any failed.
 One workload's failure does not stop `--all`; the exit status is 1 if any
-failed. See [Backup and restore](manual/09-operating.md#backup-and-restore).
+failed. `--list` lists only the names backup gives, so an archive written
+elsewhere with `--output` is not among them. With `--json` it prints
+`{"backups": [...]}`, each with `archive`, `workload`, `created` (a Unix
+time, from the name) and `size_bytes`. See [Backup and
+restore](manual/09-operating.md#backup-and-restore).
 
 [↑ top](#workloadctl-command-reference)
 

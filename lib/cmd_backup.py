@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,9 +70,58 @@ def _backup_one(config: WorkloadConfig, output: Path, consistency: str, quiet: b
 # Commands
 # ---------------------------------------------------------------------------
 
+# The name backup gives an archive in BACKUP_DIR: the workload, then when.
+_ARCHIVE_RE = re.compile(r"(?P<workload>.+)-(?P<when>\d{8}-\d{6})\.tar\.zst")
+
+
+def list_backups(workload: str | None = None) -> list[dict]:
+    """The archives backup left in BACKUP_DIR, newest first: each `archive`,
+    `workload`, `created` (a Unix time, from its name) and `size_bytes`. Only
+    the names backup gives; an archive written elsewhere with --output is
+    not here to find."""
+    found = []
+    try:
+        entries = list(BACKUP_DIR.iterdir())
+    except FileNotFoundError:
+        return []
+    for path in entries:
+        match = _ARCHIVE_RE.fullmatch(path.name)
+        if not match or not path.is_file():
+            continue
+        if workload and match["workload"] != workload:
+            continue
+        created = datetime.datetime.strptime(match["when"], "%Y%m%d-%H%M%S")
+        found.append({"archive": str(path), "workload": match["workload"],
+                      # backup names it in local time.
+                      "created": int(created.timestamp()),
+                      "size_bytes": path.stat().st_size})
+    return sorted(found, key=lambda b: (-b["created"], b["archive"]))
+
+
+def _cmd_backup_list(args) -> None:
+    if args.all or args.output:
+        print("Error: --list takes no --all or --output", file=sys.stderr)
+        sys.exit(2)
+    # The name only filters what is listed; it reaches no path.
+    backups = list_backups(args.workload)
+    if args.json:
+        print(json.dumps({"backups": backups}, indent=2))
+        return
+    if not backups:
+        print(f"No backups in {BACKUP_DIR}")
+        return
+    for b in backups:
+        when = datetime.datetime.fromtimestamp(b["created"]).strftime("%Y-%m-%d %H:%M:%S")
+        print(f"{when}  {b['size_bytes'] / 1e6:9.1f} MB  {b['archive']}")
+
+
 def cmd_backup(args, manager: WorkloadManager):
     """Backup workload configs, credentials, and data"""
     require_root()
+
+    if getattr(args, "list", False):
+        _cmd_backup_list(args)
+        return
 
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 

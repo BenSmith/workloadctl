@@ -141,6 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
                                     "or crash (QMP-paused live copy for VMs; live for containers)")
     backup_parser.add_argument("--output", "-o", metavar="PATH",
                                help="Output path (file or directory)")
+    backup_parser.add_argument("--list", action="store_true",
+                               help="List the backups in /var/lib/workloads/backups "
+                                    "(of the workload, if one is named); back up nothing")
     backup_parser.add_argument("workload", nargs="?", help="Workload name")
 
     cleanup_parser = subparsers.add_parser("cleanup", help="Remove orphaned workload users, directories, and SELinux modules")

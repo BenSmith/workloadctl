@@ -1205,5 +1205,62 @@ class TestRestoreRejectsMaliciousArchive(unittest.TestCase):
         self.assertFalse((self.etc.parent / "cron.d").exists())
 
 
+class TestBackupList(unittest.TestCase):
+    """backup --list: the archives backup left in BACKUP_DIR, newest first."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(cmd_backup, "require_root", lambda: None))
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(cmd_backup, "BACKUP_DIR", self.dir))
+        for name in ("web-20261201-090000.tar.zst", "web-db-20261202-100000.tar.zst",
+                     "web-20261203-110000.tar.zst", "notes.txt",
+                     "web-latest.tar.zst"):
+            (self.dir / name).write_bytes(b"x" * 10)
+
+    def _list(self, **kw):
+        import json
+        from contextlib import redirect_stdout
+        base = dict(all=False, workload=None, output=None, consistency="cold",
+                    json=True, list=True)
+        base.update(kw)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cmd_backup.cmd_backup(argparse.Namespace(**base), mock.Mock())
+        return json.loads(out.getvalue())["backups"]
+
+    def test_only_backup_s_names_newest_first(self):
+        listed = self._list()
+        self.assertEqual([Path(b["archive"]).name for b in listed], [
+            "web-20261203-110000.tar.zst", "web-db-20261202-100000.tar.zst",
+            "web-20261201-090000.tar.zst"])
+        self.assertEqual(listed[1]["workload"], "web-db")
+        self.assertEqual(listed[0]["size_bytes"], 10)
+        self.assertIsInstance(listed[0]["created"], int)
+
+    def test_a_workload_s_own_and_not_a_longer_name_s(self):
+        self.assertEqual([b["workload"] for b in self._list(workload="web")],
+                         ["web", "web"])
+
+    def test_no_backup_dir_is_no_backups(self):
+        self.enterContext(mock.patch.object(cmd_backup, "BACKUP_DIR",
+                                            self.dir / "missing"))
+        self.assertEqual(self._list(), [])
+
+    def test_it_backs_nothing_up(self):
+        with mock.patch.object(cmd_backup, "_backup_one") as backup_one, \
+                mock.patch.object(cmd_backup, "emit_result") as emitted:
+            self._list(workload="web")
+        backup_one.assert_not_called()
+        emitted.assert_not_called()
+
+    def test_all_or_output_is_refused(self):
+        from contextlib import redirect_stderr
+        for kw in ({"all": True}, {"output": "/tmp/x"}):
+            with self.subTest(**kw), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as raised:
+                self._list(**kw)
+            self.assertEqual(raised.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
