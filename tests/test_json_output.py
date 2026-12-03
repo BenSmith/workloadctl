@@ -220,8 +220,24 @@ class TestStatusJson(unittest.TestCase):
         data = self._run(_SHOW_ACTIVE)
         self.assertIsInstance(data['active_since'], int)
 
+    def test_filtered_is_false_for_an_unfiltered_workload(self):
+        self.assertIs(self._run(_SHOW_ACTIVE)['filtered'], False)
+
 
 # ── Task 1.2 — list drops state_map, emits raw is-active strings ─────────────
+
+# A container whose egress goes through the inspector: a [[network.rule]].
+FILTERED_TOML = MINIMAL_TOML + """
+[network]
+mode = "pasta"
+
+[[network.rule]]
+method = "GET"
+host = "example.com"
+path = "*"
+action = "allow"
+"""
+
 
 class TestListJson(unittest.TestCase):
 
@@ -268,8 +284,18 @@ class TestListJson(unittest.TestCase):
                 data = _capture_json(lambda: cmd_inspect.cmd_list(args, self._manager()))
         self.assertIn('workloads', data)
         wl = data['workloads'][0]
-        for key in ('name', 'enabled', 'state', 'image', 'image_id', 'ports'):
+        for key in ('name', 'enabled', 'state', 'image', 'image_id', 'ports',
+                    'filtered'):
             self.assertIn(key, wl, f'missing key: {key}')
+
+    def test_filtered_says_whether_egress_is_inspected(self):
+        for toml, filtered in ((MINIMAL_TOML, False), (FILTERED_TOML, True)):
+            with self.subTest(filtered=filtered), _WorkloadDir(toml, 'test-wl'):
+                args = _args(json=True)
+                with patch('subprocess.run', return_value=_ok('inactive\n')):
+                    data = _capture_json(
+                        lambda: cmd_inspect.cmd_list(args, self._manager()))
+                self.assertIs(data['workloads'][0]['filtered'], filtered)
 
 
 # ── Task 1.3 — info stable schema ────────────────────────────────────────────

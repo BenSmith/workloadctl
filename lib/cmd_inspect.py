@@ -33,6 +33,13 @@ from podman import PodmanError
 # cmd_list
 # ---------------------------------------------------------------------------
 
+def _filtered(config, manager) -> bool:
+    """Whether the workload's egress goes through an inspector: what `egress`
+    and doctor's egress section ask, read off the TOML alone, so it needs no
+    root and the workload need not be running."""
+    return bool(get_substrate(config, manager).uses_inspect())
+
+
 def cmd_list(args, manager: WorkloadManager):
     """List all available workloads"""
     configs = manager.get_all_configs()
@@ -75,6 +82,7 @@ def cmd_list(args, manager: WorkloadManager):
                 "state": state,
                 "mode": config.mode,
                 "containers": 0 if config.is_vm else len(config.container_names()),
+                "filtered": _filtered(config, manager),
                 "image": primary_image,
                 "image_id": image_id,
                 "ports": config.get_ports(),
@@ -237,6 +245,7 @@ def cmd_status(args, manager: WorkloadManager):
             "units_generated_by": units_from_other_build(config.name)
                                   or WORKLOADCTL_VERSION,
             "host_userns": uses_host_userns(config.config),
+            "filtered": _filtered(config, manager),
             # Which ostree deployment last provisioned this workload's /var.
             # Null off ostree and before the workload's first start. Distinct
             # from units_generated_by: that names the workloadctl build, this

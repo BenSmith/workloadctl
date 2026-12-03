@@ -674,7 +674,9 @@ Each row has the workload's name, whether it is enabled, its state, image
 ID, published ports and image. A VM whose setup or build unit failed shows
 as `failed`, with a warning naming the unit. `--json` prints
 `{"workloads": [...]}`, each entry with `name`, `kind`, `enabled`, `state`,
-`mode`, `containers`, `image`, `image_id`, `ports`, `username` and `uid`.
+`mode`, `containers`, `filtered`, `image`, `image_id`, `ports`, `username`
+and `uid`. `filtered` is true when the workload's egress goes through an
+inspector, as the TOML says; it needs no root.
 
 [↑ top](#workloadctl-command-reference)
 
@@ -697,7 +699,7 @@ image. Without a workload it is `list`.
 
 `--json` prints `workload`, `service`, `state`, `enabled`, `active_since`,
 `main_pid`, `memory_current`, `tasks_current`, `result`, `config_stale`,
-`units_generated_by`, `host_userns` and `state_deployment`; for a
+`units_generated_by`, `host_userns`, `filtered` and `state_deployment`; for a
 single-container workload whose user exists `container`, with `running`,
 `status` and `health`; and for a multi-container workload `mode` and
 `containers`.
