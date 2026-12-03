@@ -12,7 +12,7 @@ move when a guest actually dials something. Unit gates do not see the seam.
 
 Concretely, the three things only a host answers:
 
-  * `rules` reports origin "disk". Off a host every test takes the "config"
+  * `explain` reports origin "disk". Off a host every test takes the "config"
     fall-back, because there is no /run/workload-vm/<name>/inspect.json to
     prefer — so the whole preferred branch, and the 0640 root-owned read that
     goes with it, never executes against a file the listener wrote.
@@ -375,7 +375,7 @@ def refuse_one_record():
 def rules_checks():
     say("== rules, against the document the listener wrote ==")
 
-    p = cli("rules", NAME, ALLOWED)
+    p = cli("explain", NAME, ALLOWED)
     out = p.stdout
     record("rules reads the document on DISK, not a re-render of the TOML",
            "/run/workload-vm/" in out and "has not started this boot" not in out,
@@ -387,7 +387,7 @@ def rules_checks():
     # The host form is moatery's report, whose wording moatery does not
     # promise; its --json object is promised, so the rows read that.
     def explain(*args):
-        p = cli("rules", NAME, *args, "--json")
+        p = cli("explain", NAME, *args, "--json")
         try:
             return json.loads(p.stdout).get("explain") or {}
         except ValueError:
@@ -437,13 +437,13 @@ def rules_checks():
            f"overrides={r.get('overrides')} readings={sorted(read)} "
            f"decision={(r.get('decision') or {}).get('action')}")
 
-    p = cli("rules", NAME)
+    p = cli("explain", NAME)
     out = p.stdout
     record("the enumeration walks the document's literal names",
            ALLOWED in out and GOVERNED in out,
            out.splitlines()[0][:120] if out else "(no output)")
 
-    p = cli("rules", NAME, "--json")
+    p = cli("explain", NAME, "--json")
     try:
         doc = json.loads(p.stdout)
     except ValueError:
@@ -456,7 +456,7 @@ def rules_checks():
            (doc.get("default") or {}).get("action") == "block",
            f"default={doc.get('default')}")
 
-    p = cli("rules", PLAIN)
+    p = cli("explain", PLAIN)
     record("an unfiltered workload is refused with a nonzero code",
            p.returncode == 1,
            f"rc={p.returncode} {(p.stdout + p.stderr).strip()[:100]}")

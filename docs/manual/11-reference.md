@@ -90,7 +90,9 @@ only. For a VM, copy through `exec`, as in `sudo workloadctl exec myvm -- cat
 
 | Command | What it does | Root | Explained in |
 |---|---|---|---|
-| [`rules`](../cli.md#rules) | What a filtered workload's policy allows, for one host or for all of them. | yes | [Networking](06-networking.md#what-may-it-do-rules) |
+| [`explain`](../cli.md#explain) | What a filtered workload's policy allows, for one host or for all of them. | yes | [Networking](06-networking.md#what-may-it-do-explain) |
+| [`suggest`](../cli.md#suggest) | The TOML rule that allows or blocks a host, to add with `edit`. | yes | [Networking](06-networking.md#writing-a-rule-suggest-and-rules) |
+| [`rules`](../cli.md#rules) | Rules drafted from a workload's egress record in `$EDITOR`, as TOML to add with `edit`. | yes | [Networking](06-networking.md#writing-a-rule-suggest-and-rules) |
 | [`egress`](../cli.md#egress) | What a filtered workload asked for, from its per-request record. | yes | [Networking](06-networking.md#what-did-it-do-egress) |
 | [`pcap`](../cli.md#pcap) | Captures a workload's packets on the host side, the guest side or both, with tcpdump's options. | yes | [Networking](06-networking.md#capturing-packets) |
 

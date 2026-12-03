@@ -29,6 +29,7 @@ user.
 | [`egress`](#egress) | Read a filtered workload's per-request egress record |
 | [`enable`](#enable) | Provision a workload and start it, now and at every boot |
 | [`exec`](#exec) | Run a command inside a container, or in a VM over SSH |
+| [`explain`](#explain) | Report what a filtered workload's egress rules decide |
 | [`health`](#health) | Liveness verdict for a workload; exits 0 or 1 |
 | [`images`](#images) | List workload images, or prune unreferenced ones |
 | [`incant`](#incant) | Run a raw podman command as the workload user, or a QMP command on a VM |
@@ -43,13 +44,14 @@ user.
 | [`restart`](#restart) | Restart a workload on its existing units, without applying TOML edits |
 | [`restore`](#restore) | Restore a workload from a `backup` archive |
 | [`rollback`](#rollback) | Go back to the previous container image or VM disk generation |
-| [`rules`](#rules) | Report a filtered workload's effective egress rules |
+| [`rules`](#rules) | Draft egress rules from a workload's record, in `$EDITOR`, and print their TOML |
 | [`secret`](#secrets) | Manage sealed credentials: `create`, `list`, `show`, `rotate`, `delete`, `export`, `import` |
 | [`shell`](#shell) | Open a shell in a container, or in a VM over SSH or its serial console |
 | [`start`](#start) | Start a workload without changing whether it starts at boot |
 | [`stats`](#stats) | Show CPU, memory and I/O usage |
 | [`status`](#status) | Show a workload's systemd status, or every workload's |
 | [`stop`](#stop) | Stop a workload without changing whether it starts at boot |
+| [`suggest`](#suggest) | Print the TOML rule that allows or blocks a host |
 | [`update`](#update) | Pull new images, or rebuild a VM's system disk, and restart; containers roll back on failure |
 | [`validate`](#validate) | Check a TOML against the schema and the host |
 
@@ -1167,17 +1169,20 @@ deployment](manual/09-operating.md#state-from-another-bootc-deployment) and
 
 ## Network traffic
 
-`rules` says what a filtered workload may reach and `egress` what it
+`explain` says what a filtered workload may reach and `egress` what it
 reached. Both work for a filtered VM and a filtered container alike, and
 both need root or the workload's user. [Reading a
 filter](manual/06-networking.md#reading-a-filter) explains them.
+`suggest` and `rules` print the rules to add. The commands are moathut's,
+as moatery's [INTERFACE](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)
+lists them, but `suggest` and `rules` write nothing: the TOML is yours.
 
-### `rules`
+### `explain`
 
 Report what a filtered workload's egress rules decide.
 
 ```
-sudo workloadctl rules [--json] [--config] <workload> [HOST [PATH] [--method METHOD] [--override METHOD]...]
+sudo workloadctl explain [--json] [--config] <workload> [HOST [PATH] [--method METHOD] [--override METHOD]...]
 ```
 
 | Argument | Description |
@@ -1189,7 +1194,7 @@ sudo workloadctl rules [--json] [--config] <workload> [HOST [PATH] [--method MET
 | `--config` | Ask of the TOML as it stands, not the policy the inspector was given at its last start |
 | `--json` | Print the report as JSON |
 
-`rules` reads the policy through moatery's own loader, so its answer is what
+`explain` reads the policy through moatery's own loader, so its answer is what
 the filter does. With no host it lists every rule, most specific first, then
 `default`. Asked about a host, even one the policy never mentions, it prints
 moatery's report on the name: the rules whose host matches it, how its TLS
@@ -1209,8 +1214,66 @@ applied, still has the policy on disk read, with a warning on stderr.
 `asked_config` (whether `--config` asked for the TOML, rather than there
 being no policy on disk), `tls` and `default`; with no host, `rules`; with a host, `explain`, the object
 [moatery's `inspect_explain.document`](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)
-returns. `rules` exits 1 for a workload with no inspected egress, a policy it
+returns. `explain` exits 1 for a workload with no inspected egress, a policy it
 cannot read, or a host or request that cannot be one request head.
+
+[↑ top](#workloadctl-command-reference)
+
+### `suggest`
+
+Print the TOML rule that allows or blocks a host, as moathut's `allow` and
+`block` write it into a hut's policy.
+
+```
+sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path PATH]... [--block [--status N]] [--credential NAME] [--internal]
+```
+
+| Argument | Description |
+|---|---|
+| `HOST` | A name; with `--block`, a `*.SUFFIX` pattern too |
+| `--method METHOD` | A method; repeatable. Every method if none |
+| `--path PATH` | A path, or a prefix ending `/*`, which matches it and everything under it; repeatable. Every path if none |
+| `--block` | Block it, rather than allow it |
+| `--status N` | With `--block`, what a blocked request is answered (default: `403`) |
+| `--credential NAME` | Key the allow with this `[[network.credential]]` |
+| `--internal` | `HOST` resolves into your network: an `internal` entry too |
+| `--json` | Print `section`, `add`, `replaces`, `internal` and `toml` as JSON |
+
+It writes nothing. It prints the `[[network.rule]]` (or
+`[[vm.network.rule]]`) tables to add with `workloadctl edit`, which applies
+a change to the rules alone at once. The rules are moatery's
+(`rule_writes`), over the policy the TOML renders as it stands: a path whose
+`%2F` reads differently gets the second rule it needs, a keyed allow asked
+for again keeps its credential, and what it prints loads. A table that
+replaces a rule names the rule to delete and keeps its `reason`. An
+`internal` entry is printed with an empty `reason` to fill in. It exits 1
+for a workload with no inspected egress, rules that do not load, or a rule
+moatery refuses.
+
+[↑ top](#workloadctl-command-reference)
+
+### `rules`
+
+Draft egress rules from a workload's record, in `$EDITOR`, as moathut's
+`rules` drafts a hut's, and print their TOML.
+
+```
+sudo workloadctl rules <workload> [HOST] [--since WHEN]
+```
+
+| Argument | Description |
+|---|---|
+| `HOST` | Only the requests to this host, or to a `*.SUFFIX` pattern |
+| `--since WHEN` | Only the requests since `WHEN`: a time, or a window such as `90m`, `12h`, `7d` or `2w` |
+
+The record's requests, grouped by method, host and path, open in the editor
+(run as the user who ran `sudo`, as `edit` runs it), one line each with what
+the rules decide and the rule that decided it. Change a line's action, or
+widen its host to `*.SUFFIX` or its path to `PREFIX/*`, and save. `rules`
+then prints how the edited rules would decide the recorded requests
+differently, and the tables to add with `edit`, as `suggest` prints them. A
+line it refuses is named, and you are asked whether to edit the draft again.
+It writes nothing.
 
 [↑ top](#workloadctl-command-reference)
 

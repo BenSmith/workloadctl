@@ -17,8 +17,10 @@ symlink.
 """
 import os
 import pwd
+import shlex
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -27,6 +29,21 @@ EDIT_DIR = Path("/var/tmp")
 
 class EditRefused(Exception):
     """The edited copy is not one root will read back."""
+
+
+def editor_argv() -> list:
+    """Return the argv for the user's $EDITOR.
+
+    Split so a value carrying flags (e.g. "code --wait", "emacs -nw") is honored
+    instead of being treated as one impossible argv[0]. Falls back to nano if
+    $EDITOR is unset/empty, or malformed (unbalanced quotes make shlex.split
+    raise ValueError) rather than crashing `workloadctl edit`.
+    """
+    try:
+        return shlex.split(os.environ.get("EDITOR", "") or "nano") or ["nano"]
+    except ValueError:
+        print("Warning: $EDITOR is malformed; falling back to nano", file=sys.stderr)
+        return ["nano"]
 
 
 def invoking_user() -> pwd.struct_passwd | None:

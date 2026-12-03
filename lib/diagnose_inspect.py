@@ -682,7 +682,7 @@ def inspect_check(config, *, elements4=PROBE, elements6=PROBE,
     # a container with no `tls` key splices unless a rule or the default
     # needs decrypting, per container_effective_tls_mode(). Reading the key directly with the VM
     # default would tell a container operator their plaintext is being held
-    # when it is not -- the exact misreport a VM-only `rules` or `drift` would make,
+    # when it is not -- the exact misreport a VM-only `explain` or `drift` would make,
     # and the reason this line calls the container helper instead.
     if config.is_vm:
         tls_mode = net.get("tls", TLS_DEFAULT)

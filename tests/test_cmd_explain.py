@@ -1,4 +1,4 @@
-"""The `rules` report.
+"""The `explain` report.
 
 It reads the document through moatery's loader, lists the rules from `Policy`,
 and hands a host to moatery's `inspect_explain`, so what is NOT tested here is
@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-import cmd_rules
+import cmd_explain
 from moatery.inspect_explain import document as explain_document, report
 
 
@@ -38,13 +38,13 @@ KEYED = doc(rule("POST", "api.example.com", "/v1/*", credential="broker-wl-tok")
 
 
 def policy(d=KEYED):
-    return cmd_rules.load_policy(d, "/p/x.json")
+    return cmd_explain.load_policy(d, "/p/x.json")
 
 
 class TheListOfRulesTest(unittest.TestCase):
 
     def test_most_specific_first_then_default(self):
-        text = "\n".join(cmd_rules.render_all(policy(), "disk", "/p", "wl"))
+        text = "\n".join(cmd_explain.render_all(policy(), "disk", "/p", "wl"))
         api = text.index("api.example.com")
         star = text.index("*.example.com")
         self.assertLess(api, star)
@@ -52,7 +52,7 @@ class TheListOfRulesTest(unittest.TestCase):
 
     def test_the_default_is_said(self):
         d = doc(rule("GET", "a.example.com", "*"), default={"action": "allow"})
-        text = "\n".join(cmd_rules.render_all(policy(d), "disk", "/p", "wl"))
+        text = "\n".join(cmd_explain.render_all(policy(d), "disk", "/p", "wl"))
         self.assertIn("default    allow", text)
 
 
@@ -61,7 +61,7 @@ class OneHostTest(unittest.TestCase):
     document it read."""
 
     def test_the_report_follows_the_document_line(self):
-        lines = cmd_rules.render_host(policy(), "api.example.com", "disk",
+        lines = cmd_explain.render_host(policy(), "api.example.com", "disk",
                                       "/p/x.json", "wl")
         tail = report(policy(), "api.example.com")
         self.assertEqual(lines[-len(tail):], tail)
@@ -69,7 +69,7 @@ class OneHostTest(unittest.TestCase):
 
     def test_the_request_asked_is_the_request_reported(self):
         asked = {"method": "POST", "path": "/v1/m", "overrides": ("DELETE",)}
-        lines = cmd_rules.render_host(policy(), "api.example.com", "disk",
+        lines = cmd_explain.render_host(policy(), "api.example.com", "disk",
                                       "/p/x.json", "wl", asked)
         tail = report(policy(), "api.example.com", **asked)
         self.assertEqual(lines[-len(tail):], tail)
@@ -81,7 +81,7 @@ class TheListenersLoaderTest(unittest.TestCase):
     def test_a_document_the_listener_refuses_is_refused_here(self):
         bad = dict(KEYED, hosts=["a.example.com"])
         with self.assertRaises(RuntimeError) as caught:
-            cmd_rules.load_policy(bad, "/p/x.json")
+            cmd_explain.load_policy(bad, "/p/x.json")
         self.assertIn("/p/x.json", str(caught.exception))
         self.assertIn("refuses", str(caught.exception))
 
@@ -103,9 +103,9 @@ class DocumentSourceTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "inspect.json"
             path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
-            with mock.patch.object(cmd_rules, "inspect_policy_path",
+            with mock.patch.object(cmd_explain, "inspect_policy_path",
                                    return_value=str(path)):
-                d, origin, got = cmd_rules.load_document("wl", self._config())
+                d, origin, got = cmd_explain.load_document("wl", self._config())
         self.assertEqual(origin, "disk")
         self.assertEqual(d["rules"][0]["host"], "ondisk.example.com")
         self.assertEqual(got, str(path))
@@ -115,9 +115,9 @@ class DocumentSourceTest(unittest.TestCase):
         fault -- `drift` makes the same distinction for the same reason."""
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "absent.json"
-            with mock.patch.object(cmd_rules, "inspect_policy_path",
+            with mock.patch.object(cmd_explain, "inspect_policy_path",
                                    return_value=str(path)):
-                d, origin, got = cmd_rules.load_document("wl", self._config())
+                d, origin, got = cmd_explain.load_document("wl", self._config())
         self.assertEqual(origin, "config")
         self.assertIsNone(got)
         self.assertEqual([r["host"] for r in d["rules"]], ["a.example.com"])
@@ -129,22 +129,22 @@ class DocumentSourceTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "inspect.json"
             path.write_text("{not json")
-            with mock.patch.object(cmd_rules, "inspect_policy_path",
+            with mock.patch.object(cmd_explain, "inspect_policy_path",
                                    return_value=str(path)):
                 with self.assertRaises(RuntimeError) as caught:
-                    cmd_rules.load_document("wl", self._config())
+                    cmd_explain.load_document("wl", self._config())
         self.assertIn("not valid JSON", str(caught.exception))
 
     def test_an_unreadable_document_names_the_remedy(self):
         """write_policy() writes 0640 root:_wl-<name>, so an operator who is
         neither gets EACCES; a bare `Permission denied` sends them to the file
         rather than to their own uid."""
-        with mock.patch.object(cmd_rules, "inspect_policy_path",
+        with mock.patch.object(cmd_explain, "inspect_policy_path",
                                return_value="/p/x.json"), \
-             mock.patch.object(cmd_rules.Path, "read_text",
+             mock.patch.object(cmd_explain.Path, "read_text",
                                side_effect=PermissionError(13, "denied")):
             with self.assertRaises(RuntimeError) as caught:
-                cmd_rules.load_document("wl", self._config())
+                cmd_explain.load_document("wl", self._config())
         self.assertIn("Re-run as root", str(caught.exception))
 
     def test_config_asked_for_renders_the_toml_over_the_document_on_disk(self):
@@ -153,9 +153,9 @@ class DocumentSourceTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "inspect.json"
             path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
-            with mock.patch.object(cmd_rules, "inspect_policy_path",
+            with mock.patch.object(cmd_explain, "inspect_policy_path",
                                    return_value=str(path)):
-                d, origin, got = cmd_rules.load_document(
+                d, origin, got = cmd_explain.load_document(
                     "wl", self._config(), from_config=True)
         self.assertEqual(origin, "config")
         self.assertIsNone(got)
@@ -164,19 +164,19 @@ class DocumentSourceTest(unittest.TestCase):
     def test_the_asked_render_says_it_is_not_what_the_listener_was_given(self):
         """Asked for, a render is not "has not started this boot": the
         workload may be running on the other document."""
-        text = "\n".join(cmd_rules.render_host(
+        text = "\n".join(cmd_explain.render_host(
             policy(), "a.example.com", "config", None, "myvm", asked=True))
         self.assertIn("--config", text)
         self.assertIn("not what the listener was given", text)
         self.assertNotIn("has not started this boot", text)
 
     def test_the_rendered_case_names_the_workload_and_says_it_is_a_render(self):
-        text = "\n".join(cmd_rules.render_all(policy(), "config", None, "myvm"))
+        text = "\n".join(cmd_explain.render_all(policy(), "config", None, "myvm"))
         self.assertIn("has not started this boot", text)
         self.assertIn("myvm", text)
 
     def test_the_disk_case_points_at_drift_for_the_other_question(self):
-        text = "\n".join(cmd_rules.render_host(
+        text = "\n".join(cmd_explain.render_host(
             policy(), "a.example.com", "disk", "/p/x.json", "myvm"))
         self.assertIn("/p/x.json", text)
         self.assertIn("drift", text)
@@ -205,14 +205,14 @@ class CommandTest(unittest.TestCase):
         cfg = mock.Mock()
         cfg.config = config
         buf = io.StringIO()
-        with mock.patch.object(cmd_rules, "load_config_or_exit",
+        with mock.patch.object(cmd_explain, "load_config_or_exit",
                                return_value=cfg), \
-             mock.patch.object(cmd_rules, "vm_uses_inspect",
+             mock.patch.object(cmd_explain, "vm_uses_inspect",
                                return_value=uses_inspect), \
-             mock.patch.object(cmd_rules, "inspect_policy_path",
+             mock.patch.object(cmd_explain, "inspect_policy_path",
                                return_value=on_disk), \
              redirect_stdout(buf):
-            code = cmd_rules.cmd_rules(args, mock.Mock())
+            code = cmd_explain.cmd_explain(args, mock.Mock())
         return code, buf.getvalue()
 
     def test_an_unfiltered_workload_is_refused_with_a_nonzero_code(self):
@@ -242,8 +242,8 @@ class CommandTest(unittest.TestCase):
     def test_the_text_form_reports_the_request_asked(self):
         _, out = self._run(self._args(host="api.example.com", path="/v1/m",
                                       override=["DELETE"]))
-        pol = cmd_rules.load_policy(
-            cmd_rules.vm_inspect_policy("wl", self.NET), None)
+        pol = cmd_explain.load_policy(
+            cmd_explain.vm_inspect_policy("wl", self.NET), None)
         self.assertTrue(out.endswith("\n".join(report(
             pol, "api.example.com", path="/v1/m",
             overrides=("DELETE",))) + "\n"))
@@ -276,13 +276,13 @@ class CommandTest(unittest.TestCase):
         """--config is passed down as the question of which document; the
         JSON says it was the TOML's."""
         seen = []
-        real = cmd_rules.load_document
+        real = cmd_explain.load_document
 
         def spy(name, config, from_config=False, **kw):
             seen.append(from_config)
             return real(name, config, from_config, **kw)
 
-        with mock.patch.object(cmd_rules, "load_document", side_effect=spy):
+        with mock.patch.object(cmd_explain, "load_document", side_effect=spy):
             code, out = self._run(self._args(host="api.example.com",
                                              config=True, json=True))
         self.assertEqual((code, seen), (0, [True]))
@@ -304,7 +304,7 @@ class CommandTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "inspect.json"
             path.write_text(json.dumps(doc(rule("*", "ondisk.example.com", "*"))))
-            with mock.patch.object(cmd_rules.cli_log, "warn") as warned:
+            with mock.patch.object(cmd_explain.cli_log, "warn") as warned:
                 code, out = self._run(self._args(json=True), uses_inspect=False,
                                       on_disk=str(path))
             self.assertEqual(code, 0)
@@ -343,7 +343,7 @@ class CommandTest(unittest.TestCase):
         payload = json.loads(out)
         self.assertEqual(payload["origin"], "config")
         self.assertEqual(payload["explain"], explain_document(
-            cmd_rules.load_policy(cmd_rules.vm_inspect_policy("wl", self.NET),
+            cmd_explain.load_policy(cmd_explain.vm_inspect_policy("wl", self.NET),
                                   None), "api.example.com"))
         self.assertEqual(payload["explain"]["credential"]["id"],
                          "broker-wl-tok")

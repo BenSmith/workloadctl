@@ -503,7 +503,7 @@ on the same line are post-exec, which is what makes it convincing.
 
 ## reporting_rig.py — do the egress reporting surfaces tell the truth about a live guest?
 
-`workloadctl rules`, `doctor`'s egress section and the exporter's inspector
+`workloadctl explain`, `doctor`'s egress section and the exporter's inspector
 series. Needs root, `/dev/kvm` and the installed RPM — `workloadctl` and
 `workload-exporter` are invoked by name, off PATH and out of `/usr/libexec`,
 exactly as an operator gets them. Two throwaway VMs: one filtered, one with
@@ -521,7 +521,7 @@ the path it really writes it to, with the permissions it really writes it with,
 and whether the numbers in it move when a guest actually dials something. Three
 claims only a host settles:
 
-- **`rules` reports origin `disk`.** Off a host every test takes the `config`
+- **`explain` reports origin `disk`.** Off a host every test takes the `config`
   fall-back, because there is no `/run/workload-vm/<name>/inspect.json` to
   prefer — so the preferred branch, and the 0640 root-owned read that goes with
   it, never executes against a file the listener wrote.

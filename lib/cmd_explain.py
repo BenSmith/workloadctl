@@ -1,10 +1,11 @@
 """
-cmd_rules — what a workload's inspector policy document decides.
+cmd_explain — what a workload's inspector policy document decides, as
+moathut's `explain` says it of a hut.
 
 Two forms, by whether a host is named:
 
-  * `rules <workload>`: every rule, most specific first, then `default`.
-  * `rules <workload> <host> [<path>] [--method M] [--override M]`: what
+  * `explain <workload>`: every rule, most specific first, then `default`.
+  * `explain <workload> <host> [<path>] [--method M] [--override M]`: what
     moatery's `inspect_explain` reports of the name, and of one request to
     it when a path, method or override is given.
 
@@ -42,14 +43,15 @@ from moatery.inspect_policy import policy_from_document
 from rules_validate import HOST_NAME_RE
 
 
-def render_document(name: str, config) -> dict:
+def render_document(name: str, config, broker_ids: bool = True) -> dict:
     """The document a start would write, rendered from the TOML through its
-    substrate's own renderer."""
+    substrate's own renderer; with `broker_ids` false, its credentials
+    named as the TOML writes them."""
     if container_uses_inspect(config.config):
         net = config.config.get("network") or {}
-        return container_inspect_policy(name, net)
+        return container_inspect_policy(name, net, broker_ids=broker_ids)
     net = (config.config.get("vm") or {}).get("network") or {}
-    return vm_inspect_policy(name, net)
+    return vm_inspect_policy(name, net, broker_ids=broker_ids)
 
 
 def load_document(name: str, config, from_config: bool = False,
@@ -175,7 +177,7 @@ def _request_error(host, req_path, method, overrides):
     """Why the name or request cannot be asked about, or None. Each is
     written into one request head, so a line break would be a header."""
     if not HOST_NAME_RE.match(host):
-        return (f"{host!r} is not a host name: rules is asked about one "
+        return (f"{host!r} is not a host name: explain is asked about one "
                 f"name, which the rules' patterns are matched against")
     if req_path is not None and not req_path.startswith("/"):
         return f"{req_path!r} is a request's path, which begins with /"
@@ -187,7 +189,8 @@ def _request_error(host, req_path, method, overrides):
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """`rules`'s arguments. Which form runs turns on whether HOST is given."""
+    """`explain`'s arguments. Which form runs turns on whether HOST is
+    given."""
     parser.add_argument("workload", help="Workload name")
     parser.add_argument("host", nargs="?", metavar="HOST",
                         help="A hostname to ask about. Omit to list every rule")
@@ -207,7 +210,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="Print the report as a JSON object")
 
 
-def cmd_rules(args, manager):
+def cmd_explain(args, manager):
     """Report the egress rules for one workload."""
     json_mode = bool(getattr(args, "json", False))
     workload = str(args.workload)

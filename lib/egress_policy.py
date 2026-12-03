@@ -380,7 +380,8 @@ def render_default(net: dict):
     return dict(default) if isinstance(default, dict) else default
 
 
-def vm_inspect_policy(name: str, net: dict) -> dict:
+def vm_inspect_policy(name: str, net: dict, *,
+                      broker_ids: bool = True) -> dict:
     """The inspector's policy document for one VM workload.
 
     `tls` is `[vm.network].tls`, or moatery's default. `default` and `rules`
@@ -402,11 +403,15 @@ def vm_inspect_policy(name: str, net: dict) -> dict:
     function of the TOML. `placeholder` and `env` are seed-time and
     broker-command facts, and no `reason` of any kind is carried, `tls_reason`
     included.
+
+    With `broker_ids` false, each credential is named as the TOML writes
+    it, as validation and a suggested rule read it.
     """
     return {
         "tls": net.get("tls", TLS_DEFAULT),
         "default": render_default(net),
-        "rules": render_rules(net, broker_ids_for=name),
+        "rules": render_rules(
+            net, broker_ids_for=name if broker_ids else None),
         "internal_expected": internal_hosts(net),
     }
 
@@ -426,7 +431,8 @@ def vm_inspect_policy_text(name: str, net: dict) -> str:
     return _document_text(vm_inspect_policy(name, net))
 
 
-def container_inspect_policy(name: str, net: dict) -> dict:
+def container_inspect_policy(name: str, net: dict, *,
+                             broker_ids: bool = True) -> dict:
     """The inspector's policy document for one container workload.
 
     The same keys as vm_inspect_policy, read by the same listener. `tls` is
@@ -436,7 +442,8 @@ def container_inspect_policy(name: str, net: dict) -> dict:
     return {
         "tls": container_effective_tls_mode(net),
         "default": render_default(net),
-        "rules": render_rules(net, broker_ids_for=name),
+        "rules": render_rules(
+            net, broker_ids_for=name if broker_ids else None),
         "internal_expected": [e.host for e in container_internal_entries(net)],
     }
 

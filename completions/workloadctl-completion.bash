@@ -5,7 +5,7 @@ _workload_ctl_completion() {
     local cur prev words cword
     _init_completion || return
 
-    local commands="backup build bundle catalog cleanup clone cp create diagnose disable doctor drift duplicate edit egress enable exec health images incant info init install list logs pcap reboot recreate restart restore rollback rules secret shell start stats status stop update validate"
+    local commands="backup build bundle catalog cleanup clone cp create diagnose disable doctor drift duplicate edit egress enable exec explain health images incant info init install list logs pcap reboot recreate restart restore rollback rules secret shell start stats status stop suggest update validate"
     local workload_dir="/etc/workloads.d"
     local credstore_dir="/etc/credstore.encrypted"
     local bundles_dir="/usr/share/workloadctl/workloads"
@@ -152,11 +152,27 @@ _workload_ctl_completion() {
             fi
             return 0
             ;;
-        rules)
+        explain)
             # The workload, then a hostname and a path, neither completed: a
             # rule's host can be a pattern, and the query is for any name.
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--json --config --method --override" -- "$cur") )
+            elif [[ $cword -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
+            fi
+            return 0
+            ;;
+        suggest)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--json --method --path --block --status --credential --internal" -- "$cur") )
+            elif [[ $cword -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
+            fi
+            return 0
+            ;;
+        rules)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--since" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             fi

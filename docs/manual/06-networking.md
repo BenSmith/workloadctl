@@ -755,7 +755,7 @@ allowing every request to `api.example.com`, a block of `/admin/*` on
 pattern. Write the block on the name. A request that none of a name's own
 rules match falls to the patterns, then to `*`, then to `default`.
 
-`workloadctl rules <name> <host> <path>` shows which rule decides a request
+`workloadctl explain <name> <host> <path>` shows which rule decides a request
 ([Reading a filter](#reading-a-filter)). The grammar in
 full, with every refusal, is
 [moatery's policy document](https://github.com/BenSmith/moatery/blob/main/docs/POLICY.md).
@@ -982,17 +982,17 @@ Four commands answer the questions you have about a filter. Run them as
 root: the policy, the record and the counters are readable only by root and
 the workload user.
 
-### What may it do: `rules`
+### What may it do: `explain`
 
 ```bash
-sudo workloadctl rules myvm                       # every rule, most specific first
-sudo workloadctl rules myvm api.example.com       # the rules for one name
-sudo workloadctl rules myvm api.example.com /v1/messages --method POST
-sudo workloadctl rules myvm api.example.com /v1/messages --override DELETE
-sudo workloadctl rules --config myvm api.example.com /v1/messages --method POST
+sudo workloadctl explain myvm                     # every rule, most specific first
+sudo workloadctl explain myvm api.example.com     # the rules for one name
+sudo workloadctl explain myvm api.example.com /v1/messages --method POST
+sudo workloadctl explain myvm api.example.com /v1/messages --override DELETE
+sudo workloadctl explain --config myvm api.example.com /v1/messages --method POST
 ```
 
-`rules` reads the document through moatery's own loader and asks it the
+`explain` reads the document through moatery's own loader and asks it the
 inspector's questions, so it cannot disagree with the filter. With no name
 it lists every rule, most specific first, then `default`. Asked about a
 name, even one the file never mentions, it lists the rules whose host
@@ -1008,10 +1008,31 @@ It says which document it read: the one the inspector was given at its last
 start, under `/run/workload-vm/_policy/<name>/`, or a rendering of the TOML for
 a workload that has not started this boot. `--config` asks of the TOML as
 it stands instead, so after an edit you can check that it allows a request
-before `recreate` or a restart applies it. None of these is proof of what
+before it is applied. None of these is proof of what
 the running inspector holds; `diagnose` checks whether it holds the
 policy on disk. `--json` prints the report
 as JSON.
+
+### Writing a rule: `suggest` and `rules`
+
+```bash
+sudo workloadctl suggest myvm api.example.com --method POST --path '/v1/*'
+sudo workloadctl suggest myvm ads.example.com --block --status 404
+sudo workloadctl rules myvm --since 7d            # draft rules from the record
+sudo workloadctl rules myvm '*.github.com'        # only those hosts' requests
+```
+
+Both print the `[[vm.network.rule]]` (or `[[network.rule]]`) tables to add,
+and write nothing: you paste them in with `workloadctl edit`, which applies
+a change to the rules alone at once by restarting the inspector. `suggest`
+is the rule you already know you want, with moathut's `allow` and `block`
+flags. `rules` starts from what the workload did: the record's requests,
+grouped by method, host and path, open in your editor with what the rules
+decide of each. Change a line's action, or widen its host or path, save,
+and it prints which recorded requests the new rules would decide
+differently, then the tables. Either way the rules are moatery's, as
+moathut writes them for a hut, so what they print loads, and a table that
+replaces a rule names the one to delete.
 
 ### What did it do: `egress`
 
@@ -1169,7 +1190,7 @@ bare status and puts the reason in the journal and the record, so
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| 403 for a host you meant to allow | no rule matches and `default` blocks (often an apex under a pattern), or a more specific rule blocks the method or path | `rules <name> <host>` |
+| 403 for a host you meant to allow | no rule matches and `default` blocks (often an apex under a pattern), or a more specific rule blocks the method or path | `explain <name> <host>` |
 | A closed connection right after the TLS hello | under splice, an unlisted name; or the certificate ration ran out | `egress --decision blocked` |
 | Certificate errors inside the workload | the workload does not trust its CA: a VM provisioned before it was filtered, a custom seed, a wrong `ca_delivery`, a client with its own root store | `recreate` a VM; fix `ca_delivery`; or splice the host |
 | 502 from an allowed host | the origin is down, its certificate fails the host's trust store, it requires a client certificate, or it resolves into private space | the record names which; for private space, an `internal` entry |

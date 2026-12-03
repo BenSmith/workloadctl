@@ -15,7 +15,10 @@ from cmd_create import cmd_create
 from cmd_diagnose import cmd_diagnose
 from cmd_edit import cmd_edit
 from cmd_egress import add_arguments as egress_arguments, cmd_egress
-from cmd_rules import add_arguments as rules_arguments, cmd_rules
+from cmd_explain import add_arguments as explain_arguments, cmd_explain
+from cmd_rule_writes import (add_rules_arguments as rules_arguments,
+                             add_suggest_arguments as suggest_arguments,
+                             cmd_rules, cmd_suggest)
 from cmd_validate import cmd_validate
 from cmd_bundle import cmd_bundle
 from cmd_catalog import cmd_catalog, cmd_duplicate, cmd_init, cmd_install
@@ -199,14 +202,27 @@ def build_parser() -> argparse.ArgumentParser:
     egress_parser.set_defaults(func=cmd_egress)
     egress_arguments(egress_parser)
 
-    # rules — the effective-rules report over the same workload's policy
-    # document. Registered beside `egress` because the pair is the operator's
-    # two questions about one filter: `egress` is what the workload DID, `rules` is
-    # what it is allowed to do. Also a read verb, so the same --json/no --quiet
-    # shape, and its arguments live in cmd_rules for the same reason egress's
-    # live in cmd_egress.
+    # explain — the effective-rules report over the same workload's policy
+    # document, named as moathut names it. Registered beside `egress` because
+    # the pair is the operator's two questions about one filter: `egress` is
+    # what the workload DID, `explain` is what it is allowed to do. Also a
+    # read verb, so the same --json/no --quiet shape, and its arguments live
+    # in cmd_explain for the same reason egress's live in cmd_egress.
+    explain_parser = subparsers.add_parser(
+        "explain", help="Report what a filtered workload's egress rules decide")
+    explain_parser.set_defaults(func=cmd_explain)
+    explain_arguments(explain_parser)
+
+    # suggest and rules — the [[network.rule]] tables an allow, a block or an
+    # edited draft of the record would add, as moathut's allow, block and
+    # rules write them. They print TOML for `edit`; nothing is written.
+    suggest_parser = subparsers.add_parser(
+        "suggest", help="Print the TOML rule that allows or blocks a host")
+    suggest_parser.set_defaults(func=cmd_suggest)
+    suggest_arguments(suggest_parser)
     rules_parser = subparsers.add_parser(
-        "rules", help="Report a filtered workload's effective egress rules")
+        "rules", help="Draft rules from a workload's egress record, in "
+                      "$EDITOR, and print their TOML")
     rules_parser.set_defaults(func=cmd_rules)
     rules_arguments(rules_parser)
 

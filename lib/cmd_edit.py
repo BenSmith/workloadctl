@@ -10,7 +10,6 @@ import atexit
 import copy
 import os
 from pathlib import Path
-import shlex
 import shutil
 import signal
 import subprocess
@@ -21,7 +20,7 @@ import tomllib
 from cli_log import emit_result
 from container_network_config import container_uses_inspect
 from egress_policy import vm_uses_inspect
-from edit_as_user import EditRefused, edit_copy
+from edit_as_user import EditRefused, edit_copy, editor_argv
 from workload_lib import bundle_file, replace_file_atomically, workload_config_path
 from run_files import workload_service_units
 from workloadctl_core import WorkloadConfig, WorkloadManager, require_root
@@ -166,19 +165,6 @@ def _apply_rules(name: str) -> bool:
     return True
 
 
-def _editor_argv() -> list:
-    """Return the argv for the user's $EDITOR.
-
-    Split so a value carrying flags (e.g. "code --wait", "emacs -nw") is honored
-    instead of being treated as one impossible argv[0]. Falls back to nano if
-    $EDITOR is unset/empty, or malformed (unbalanced quotes make shlex.split
-    raise ValueError) rather than crashing `workloadctl edit`.
-    """
-    try:
-        return shlex.split(os.environ.get("EDITOR", "") or "nano") or ["nano"]
-    except ValueError:
-        print("Warning: $EDITOR is malformed; falling back to nano", file=sys.stderr)
-        return ["nano"]
 
 
 def _edit_control_file(args, manager: WorkloadManager):
@@ -231,7 +217,7 @@ def _edit_control_file(args, manager: WorkloadManager):
 
     before = override.read_bytes()
     try:
-        code, edited = edit_copy(before, _editor_argv(), prefix=f"{name}-",
+        code, edited = edit_copy(before, editor_argv(), prefix=f"{name}-",
                                  suffix=f"-{Path(rel).name}")
         if code != 0:
             print(f"Editor exited with error code {code}", file=sys.stderr)
@@ -323,7 +309,7 @@ def cmd_edit(args, manager: WorkloadManager):
     # The editor gets a copy, as the user who ran sudo (edit_as_user); the
     # config is written only once it exits.
     try:
-        code, edited = edit_copy(original.encode(), _editor_argv(),
+        code, edited = edit_copy(original.encode(), editor_argv(),
                                  prefix=f"{args.workload}-", suffix=".toml")
     except EditRefused as e:
         print(f"Error: {e}; the config was not changed", file=sys.stderr)

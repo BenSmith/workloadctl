@@ -28,7 +28,7 @@ arming nftables, and writing the units. The vocabulary of the policy document
 (the host and path patterns, the TLS modes, the digest) is
 `moatery.inspect_document`, and how ranked rules decide a request is
 `moatery.inspect_policy`'s `policy_from_document`. The renderer here, the
-validator, `rules` and the inspector all import them, so validation is the
+validator, `explain` and the inspector all import them, so validation is the
 inspector's own reading of the rules (`lib/rules_validate.py`,
 `validate_rules`).
 
@@ -144,7 +144,7 @@ podman as `_wl` over config and a store that uid owns.
 
 | File | Written by | Read by |
 |---|---|---|
-| `/run/workload-vm/_policy/<name>/inspect.json` | `inspect_arm.up`, at every socket start, root-owned, mode 0640, group `_wl-<name>`, replaced atomically | `moat-inspect` once at start (`--policy`); `moat-resolve`, to count unlisted lookups; `rules`; `drift`, which compares its bytes with a fresh render; `diagnose`, which compares its digest with the one the inspector reports |
+| `/run/workload-vm/_policy/<name>/inspect.json` | `inspect_arm.up`, at every socket start, root-owned, mode 0640, group `_wl-<name>`, replaced atomically | `moat-inspect` once at start (`--policy`); `moat-resolve`, to count unlisted lookups; `explain`; `drift`, which compares its bytes with a fresh render; `diagnose`, which compares its digest with the one the inspector reports |
 | `/run/workload-vm/_policy/<name>/resolve-static.json` | `filter_arm.up`, from the same resolution that armed the `allow` elements | `moat-resolve` (`--static`) |
 | `/run/workload-vm/<name>/inspect-status.json` | `moat-inspect` (`--status`); cleared by `inspect_arm.up` | `diagnose`, `doctor`, `workload-exporter`, through `lib/inspect_figures.py` |
 | `/run/workload-vm/<name>/resolve-status.json` | `moat-resolve` (`--status`); cleared by `filter_arm.arm_resolve` | the same three |
