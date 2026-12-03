@@ -171,7 +171,9 @@ $ sudo workloadctl update --all --json
 - A command that fails before it can report, because it is not run as root,
   the workload does not exist or something unexpected went wrong, still
   prints the object, with `ok: false`, an empty `workloads` and an `error`
-  string. The diagnostic itself is on stderr.
+  string. `error` is the reason the command gave on stderr (its `Error:`
+  line, without the prefix) where it gave one, and otherwise says the
+  command failed with its exit status. The whole diagnostic is on stderr.
 
 ## The operations log
 

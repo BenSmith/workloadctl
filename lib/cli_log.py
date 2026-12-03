@@ -27,6 +27,7 @@ stream when the handler is built: a caller that replaces either afterwards (the
 test suite, via `redirect_stdout`) must still capture what we write.
 """
 
+import contextlib
 import json
 import logging
 import sys
@@ -208,3 +209,61 @@ def emit_failure(message: str) -> None:
         "workloads": [],
         "error": message,
     }, indent=2))
+
+
+# What stderr said, kept for a failure that has no reason of its own to give:
+# a handler that printed "Error: …" and exited 1 leaves only its exit status
+# to the ladder in cli_main. Bounded, since a command may narrate at length.
+_NOTED_LINES = 200
+_noted: list[str] = []
+
+
+class _NotingStream:
+    """A text stream that writes through to another and keeps the first lines
+    written. Everything else (fileno, isatty, encoding) is the stream's own,
+    so a child handed sys.stderr still gets the real descriptor."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._open = ""
+
+    def write(self, text):
+        if len(_noted) < _NOTED_LINES:
+            lines = (self._open + text).split("\n")
+            self._open = lines.pop()
+            _noted.extend(lines[:_NOTED_LINES - len(_noted)])
+        return self._stream.write(text)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+@contextlib.contextmanager
+def noting_stderr():
+    """For the length of the block, keep what is written to sys.stderr, for
+    stderr_reason()."""
+    _noted.clear()
+    real = sys.stderr
+    sys.stderr = _NotingStream(real)
+    try:
+        yield
+    finally:
+        if isinstance(sys.stderr, _NotingStream):
+            sys.stderr = real
+
+
+def stderr_reason() -> str | None:
+    """Why the command failed, as it told stderr: its first "Error: " line,
+    its first "✗ " line, or argparse's "error: " line; None when it said none
+    of those, rather than a guess at which line was the reason."""
+    for line in _noted:
+        text = line.strip()
+        if text.startswith("Error: "):
+            return text.removeprefix("Error: ").strip() or None
+        if text.startswith("✗ "):
+            return text.removeprefix("✗ ").strip() or None
+        head, sep, tail = text.partition(": error: ")
+        if sep and head.startswith("workloadctl"):
+            return tail.strip() or None
+    return None
+

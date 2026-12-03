@@ -80,19 +80,27 @@ def run(argv) -> int:
     when the command died before it could report its own, and this ladder is
     the one place that sees every way that can happen. A command that already
     emitted its own result (a partly-failed `update --all`, whose per-workload
-    rows say far more than this backstop could) keeps it.
+    rows say far more than this backstop could) keeps it. Where the failure
+    carries no message of its own, its `error` is the reason the command gave
+    on stderr (cli_log.stderr_reason), so a script needs only the JSON.
     """
+    with cli_log.noting_stderr():
+        return _run(argv)
+
+
+def _run(argv) -> int:
     try:
         code = main(argv)
     except SystemExit as e:
-        code = e.code
+        code, said = e.code, None
         if code is None:
             code = 0
         elif not isinstance(code, int):
             print(code, file=sys.stderr)
-            code = 1
+            said, code = str(code), 1
         if code:
-            cli_log.emit_failure(f"command failed (exit {code}); see stderr")
+            cli_log.emit_failure(cli_log.stderr_reason() or said
+                                 or f"command failed (exit {code}); see stderr")
         return code
     except KeyboardInterrupt:
         print("\nInterrupted", file=sys.stderr)
@@ -105,7 +113,8 @@ def run(argv) -> int:
     except LifecycleError as e:
         # Diagnostic (if any) already printed by the raiser; reproduce the
         # exact returncode of the systemctl/podman invocation that failed.
-        cli_log.emit_failure(f"lifecycle command failed (exit {e.returncode})")
+        cli_log.emit_failure(cli_log.stderr_reason()
+                             or f"lifecycle command failed (exit {e.returncode})")
         return e.returncode
     except ImageTransferError as e:
         # Backstop for `recreate`, which has no per-workload result to emit.
