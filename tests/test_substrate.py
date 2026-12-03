@@ -856,7 +856,22 @@ class TestContainerResourceUsage(unittest.TestCase):
 
 # ── cmd_drift ─────────────────────────────────────────────────────────────────
 
+def _isolate_drift_from_the_host(case):
+    """An empty config dir and policy root, not the host's: drift counts
+    an enabled workload the fake generator wrote no unit for as refused,
+    which would make every test here depend on what the host runs."""
+    root = Path(case.enterContext(tempfile.TemporaryDirectory()))
+    (root / "cfg").mkdir()
+    (root / "run-vm").mkdir()
+    case.enterContext(patch.object(cmd_drift, "workload_config_dir",
+                                   lambda: root / "cfg"))
+    case.enterContext(patch.object(cmd_drift, "POLICY_ROOT", root / "run-vm"))
+
+
 class TestCmdDrift(unittest.TestCase):
+
+    def setUp(self):
+        _isolate_drift_from_the_host(self)
 
     def _write_unit(self, directory: Path, name: str, content: str):
         (directory / name).write_text(content)
@@ -1011,6 +1026,9 @@ class TestCmdDrift(unittest.TestCase):
 # ── cmd_drift: drop-in coverage ──────────────────────────────────────────────
 
 class TestCmdDriftDropins(unittest.TestCase):
+
+    def setUp(self):
+        _isolate_drift_from_the_host(self)
 
     def _write_unit(self, directory: Path, name: str, content: str):
         p = directory / name
