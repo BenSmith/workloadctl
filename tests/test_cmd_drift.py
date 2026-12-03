@@ -16,11 +16,12 @@ a removed workload's (`gone`) leftovers.
 
 import argparse
 import io
+import json
 import os
 import stat
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -49,10 +50,17 @@ out = Path(sys.argv[1])
 (out / "workload-keep.seccomp.json").write_text({_KEEP_PROFILE!r})
 os.symlink("../workload-keep.service",
            out / "multi-user.target.wants" / "workload-keep.service")
+# A workload named `bad` is refused, as the real generator refuses a TOML
+# that fails validation: an error line, and nothing written.
+if os.environ.get("WORKLOAD_GENERATE_LOG_STDERR"):
+    print("workload-generate:   ERROR: bad: [network] mode is wrong",
+          file=sys.stderr)
 """
 
 
-class OrphanDetectionTest(unittest.TestCase):
+class _Staged(unittest.TestCase):
+    """A fake generator, and a live tree and policy root to stage."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="drift-test-")
         root = Path(self._tmp.name)
@@ -105,6 +113,9 @@ class OrphanDetectionTest(unittest.TestCase):
         except SystemExit as e:
             code = e.code
         return code, out.getvalue()
+
+
+class OrphanDetectionTest(_Staged):
 
     def test_no_orphans_reports_in_sync(self):
         self._stage_keep()
@@ -269,6 +280,66 @@ class OrphanDetectionTest(unittest.TestCase):
         with mock.patch.object(cmd_drift, "_workload_uid", lambda name: None):
             names = [f for f, _, _ in cmd_drift.collect_drift("keep")]
         self.assertEqual(names, [])
+
+
+class WhatWasNotComparedTest(_Staged):
+    """drift says what it could not compare, rather than "no drift"."""
+
+    def _report(self, workload=None):
+        args = argparse.Namespace(workload=workload, json=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            cmd_drift.cmd_drift(args, manager=None)
+        return json.loads(out.getvalue()), err.getvalue()
+
+    def _enable(self, name):
+        bundle = Path(self._tmp.name) / "cfg" / name
+        bundle.mkdir(parents=True)
+        (bundle / "workload.toml").write_text(f'[workload]\nname = "{name}"\n')
+        (bundle / ".enabled").touch()
+
+    def test_a_refused_toml_is_named_with_the_generator_s_reason(self):
+        self._stage_keep()
+        self._enable("keep")
+        self._enable("bad")
+        (self.live / "workload-bad.service").write_text("BAD\n")
+        report, err = self._report()
+        self.assertEqual(report["refused"], [
+            {"workload": "bad", "errors": ["ERROR: bad: [network] mode is wrong"]}])
+        self.assertEqual([u["unit"] for u in report["units"]], ["workload-bad.service"])
+        self.assertIn("the generator refused bad's TOML", err)
+        self.assertIn("[network] mode is wrong", err)
+
+    def test_a_named_drift_names_only_its_own_refusal(self):
+        self._stage_keep()
+        self._enable("keep")
+        self._enable("bad")
+        report, _ = self._report("keep")
+        self.assertEqual(report["refused"], [])
+
+    def test_everything_compared_says_so(self):
+        self._stage_keep()
+        report, err = self._report()
+        self.assertTrue(report["policies_compared"])
+        self.assertEqual(report["refused"], [])
+        self.assertEqual(err, "")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a directory it may not")
+    def test_unread_policies_are_not_called_compared(self):
+        self._stage_keep()
+        (self.policy_root / "app").mkdir()
+        self.policy_root.chmod(0)
+        self.addCleanup(self.policy_root.chmod, 0o755)
+        report, err = self._report()
+        self.assertFalse(report["policies_compared"])
+        self.assertIn("were not compared", err)
+        with redirect_stderr(io.StringIO()):
+            code, out = self._run()
+        self.assertEqual(code, 0)
+        self.assertIn("the egress policies were not compared", out)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1017,12 +1017,17 @@ with the policy its TOML renders now, and for each that differs prints the
 `systemctl restart workload-<name>-inspect.socket` that reloads it. It
 prints a unified diff per difference and exits 1, or prints `No drift
 detected` and exits 0. It changes nothing. Run it as root: the loaded
-policies are readable only by root and the workload user, and a non-root
-run skips them.
+policies are readable only by root and the workload user. A non-root run
+skips them and says so, on stderr and in place of `No drift detected`.
+For an enabled workload whose TOML the generator refuses, every running
+unit is compared against nothing, so each reads as removed; drift says
+that the generator refused it, with the generator's reason, on stderr.
 
-`--json` prints `{"drifted": ..., "units": [...], "documents": [...]}`,
-where each unit is `{"unit", "drifted", "diff"}` and each policy is
-`{"document", "drifted", "diff"}`. See [Drift](manual/09-operating.md#drift).
+`--json` prints `{"drifted": ..., "units": [...], "documents": [...],
+"policies_compared": ..., "refused": [...]}`, where each unit is `{"unit",
+"drifted", "diff"}`, each policy is `{"document", "drifted", "diff"}`, and
+each refusal is `{"workload", "errors"}`. `policies_compared` is false
+when some policy could not be read. See [Drift](manual/09-operating.md#drift).
 
 [↑ top](#workloadctl-command-reference)
 

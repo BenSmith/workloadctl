@@ -22,7 +22,10 @@ from egress_policy import (
     vm_inspect_policy_text, vm_uses_inspect,
 )
 from container_network_config import container_uses_inspect
-from workload_lib import workload_config_dir, workload_config_path, workload_username
+from workload_lib import (
+    ENABLED_MARKER_NAME, workload_config_dir, workload_config_path,
+    workload_service_name, workload_username,
+)
 from run_files import GENERATED_BY_RE, RUN_TREE_SCANS
 
 
@@ -68,6 +71,14 @@ def collect_drift(workload_name=None) -> list:
     LIVE_UNITS_DIR without touching either. Raises RuntimeError if the
     generator is missing or fails. Shared by cmd_drift and doctor.
     """
+    return collect_drift_report(workload_name)[0]
+
+
+def collect_drift_report(workload_name=None) -> tuple[list, dict]:
+    """collect_drift's diffs, and the enabled workloads whose TOML the
+    generator refused: {name: [its error lines]}. A refused workload's live
+    units are compared against nothing, so every one reads as removed; the
+    refusal is the reason, and it is reported beside them."""
     generator = _find_generator()
 
     with tempfile.TemporaryDirectory(prefix="workload-drift-") as tmpdir:
@@ -75,6 +86,9 @@ def collect_drift(workload_name=None) -> list:
             **os.environ,
             "WORKLOAD_CONFIG_DIR": str(workload_config_dir()),
             "SYSUSERS_DIR": tmpdir,
+            # Its per-workload errors to its stderr, read below, rather than
+            # to the kernel log, which a comparison should not write to.
+            "WORKLOAD_GENERATE_LOG_STDERR": "1",
         }
         result = subprocess.run(
             [str(generator), tmpdir],
@@ -184,7 +198,55 @@ def collect_drift(workload_name=None) -> list:
                         "",
                     ))
 
-    return diffs
+        refused = _refusals(gen_dir, result.stderr, workload_name)
+
+    return diffs, refused
+
+
+def _refusals(gen_dir: Path, said: str, workload_name=None) -> dict:
+    """Each enabled workload in scope for which the generator wrote no main
+    unit, with the error lines it gave that name it or its TOML."""
+    config_dir = workload_config_dir()
+    if workload_name:
+        names = [workload_name]
+    else:
+        try:
+            names = sorted(d.name for d in config_dir.iterdir() if d.is_dir())
+        except OSError:
+            names = []
+    errors = [line.removeprefix("workload-generate: ").strip()
+              for line in said.splitlines() if "ERROR" in line]
+    refused = {}
+    for name in names:
+        bundle = config_dir / name
+        if not ((bundle / "workload.toml").is_file()
+                and (bundle / ENABLED_MARKER_NAME).exists()):
+            continue
+        if (gen_dir / workload_service_name(name)).exists():
+            continue
+        toml = str(bundle / "workload.toml")
+        refused[name] = [line for line in errors
+                         if f" {name}:" in f" {line}" or toml in line
+                         or f"{name!r}" in line]
+    return refused
+
+
+def unread_policy_dirs(workload_name=None) -> list:
+    """The policy directories this process could not look in, so whose
+    documents collect_policy_drift could not compare: the root's, or a
+    workload's. Without root, that is all of them."""
+    root = Path(POLICY_ROOT)
+    if not root.exists():
+        return []
+    if not os.access(root, os.R_OK | os.X_OK):
+        return [str(root)]
+    try:
+        dirs = sorted(d for d in root.iterdir() if d.is_dir())
+    except OSError:
+        return [str(root)]
+    return [str(d) for d in dirs
+            if (not workload_name or d.name == workload_name)
+            and not os.access(d, os.R_OK | os.X_OK)]
 
 
 def _rendered_policy(name: str) -> str:
@@ -300,11 +362,24 @@ def cmd_drift(args, manager):
     json_output = getattr(args, "json", False)
 
     try:
-        diffs = collect_drift(workload_name)
+        diffs, refused = collect_drift_report(workload_name)
         policy_diffs = collect_policy_drift(workload_name)
     except RuntimeError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
+    unread = unread_policy_dirs(workload_name)
+
+    # Said on stderr in both modes: what drift could not compare, so that "no
+    # drift" is never a false all-clear.
+    for name, errors in refused.items():
+        print(f"Error: the generator refused {name}'s TOML, so its running "
+              f"units are compared against nothing"
+              + (f": {errors[0]}" if errors else "")
+              + f" (workloadctl validate {name})", file=sys.stderr)
+    if unread:
+        print(f"Warning: could not read {', '.join(unread)} as uid "
+              f"{os.geteuid()}, so the egress policies there were not "
+              f"compared; run as root to compare them", file=sys.stderr)
 
     def _render(fname, live_text, gen_text):
         from_label = f"running/{fname}" if live_text else "/dev/null"
@@ -333,11 +408,21 @@ def cmd_drift(args, manager):
             "drifted": bool(out or docs),
             "units": out,
             "documents": docs,
+            # Whether every policy document was compared; false without root.
+            "policies_compared": not unread,
+            # The workloads whose TOML the generator refused, each with the
+            # error lines it gave: their units are in `units` as removed.
+            "refused": [{"workload": name, "errors": errors}
+                        for name, errors in refused.items()],
         }, indent=2))
         sys.exit(1 if (out or docs) else 0)
 
     if not diffs and not policy_diffs:
-        print("No drift detected — running units match generated output")
+        if unread:
+            print("No drift detected in the units; the egress policies were "
+                  "not compared")
+        else:
+            print("No drift detected — running units match generated output")
         sys.exit(0)
 
     for fname, live_text, gen_text in diffs:
