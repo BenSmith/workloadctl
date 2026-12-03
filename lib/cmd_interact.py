@@ -130,6 +130,97 @@ def _journal_selection(config, container):
     return selection
 
 
+# What `logs` passes on to journalctl, which runs as root: options that
+# choose which of the workload's entries to show, and how. Anything else is
+# refused: options that change the journal (--vacuum-*, --rotate, --flush),
+# that write a file (--cursor-file), that read another journal or another
+# unit's entries (-D, --file, -M, -u, -k, ...), and every word that is not an
+# option, since journalctl takes such a word (FIELD=VALUE, "+") as a match
+# and a match can widen the selection to anything in the journal.
+_JOURNAL_FLAGS = {
+    "-f": "--follow", "-r": "--reverse", "-a": "--all", "-x": "--catalog",
+    "-q": "--quiet", "-l": "--full",
+}
+_JOURNAL_LONG_FLAGS = {
+    *_JOURNAL_FLAGS.values(), "--no-full", "--no-tail", "--utc",
+    "--no-hostname", "--no-pager", "--show-cursor",
+}
+# Options that need a value: the next word, or after "=" (long) or attached
+# (short), as getopt reads them.
+_JOURNAL_VALUED = {
+    "-S": "--since", "-U": "--until", "-o": "--output", "-p": "--priority",
+    "-g": "--grep", "-c": "--cursor",
+}
+_JOURNAL_LONG_VALUED = {
+    *_JOURNAL_VALUED.values(), "--after-cursor", "--output-fields",
+}
+# Options whose value is optional. journalctl takes the next word as the
+# value only where it parses as one; a word that doesn't is a match.
+_JOURNAL_OPTIONAL = {"-n": "--lines", "-b": "--boot"}
+_OPTIONAL_VALUE = {
+    "--lines": re.compile(r"\+?\d+|all"),
+    "--boot": re.compile(r"[+-]?\d+|[0-9a-fA-F]{32}([+-]\d+)?|all"),
+}
+
+
+class JournalArgRefused(ValueError):
+    pass
+
+
+def _optional_value(name: str, attached: str | None, words: list[str], i: int) -> int:
+    """Where the words go on after an option whose value is optional."""
+    pattern = _OPTIONAL_VALUE[name]
+    if attached is not None:
+        if not pattern.fullmatch(attached):
+            raise JournalArgRefused(f"'{attached}' is not a value {name} takes")
+        return i
+    return i + 1 if i < len(words) and pattern.fullmatch(words[i]) else i
+
+
+def _needed_value(name: str, words: list[str], i: int) -> int:
+    if i == len(words):
+        raise JournalArgRefused(f"{name} needs a value")
+    return i + 1
+
+
+def check_journal_args(words: list[str]) -> None:
+    """Raise JournalArgRefused, naming the first of the words after the
+    workload that journalctl may not be given."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if word.startswith("--") and len(word) > 2:
+            name, eq, value = word.partition("=")
+            if (name in _JOURNAL_LONG_FLAGS and not eq) or name == "--case-sensitive":
+                continue
+            if name in _JOURNAL_LONG_VALUED:
+                i = i if eq else _needed_value(name, words, i)
+                continue
+            if name in _OPTIONAL_VALUE:
+                i = _optional_value(name, value if eq else None, words, i)
+                continue
+            raise JournalArgRefused(f"journalctl option {name} is not passed through")
+        if word.startswith("-") and len(word) > 1 and word != "--":
+            # A cluster of short options, as getopt reads it: flags, then at
+            # most one that takes a value, the rest of the word or the next.
+            for j, letter in enumerate(word[1:], start=2):
+                short, rest = f"-{letter}", word[j:]
+                if short in _JOURNAL_FLAGS:
+                    continue
+                if short in _JOURNAL_VALUED:
+                    i = i if rest else _needed_value(short, words, i)
+                elif short in _JOURNAL_OPTIONAL:
+                    i = _optional_value(_JOURNAL_OPTIONAL[short], rest or None, words, i)
+                else:
+                    raise JournalArgRefused(
+                        f"journalctl option {short} is not passed through")
+                break
+            continue
+        raise JournalArgRefused(
+            f"'{word}' would be a journalctl match, which logs does not pass through")
+
+
 def cmd_logs(args, manager: WorkloadManager):
     """View workload logs"""
     workload, container = parse_workload_ref(args.workload)
@@ -142,7 +233,16 @@ def cmd_logs(args, manager: WorkloadManager):
 
     # Build the journalctl command (substrate-agnostic: the substrate's logs()
     # primitive handles any substrate-specific wrapping around this argv).
-    cmd = ["journalctl"] + _journal_selection(config, container)
+    try:
+        check_journal_args(args.extra_args or [])
+    except JournalArgRefused as refused:
+        print(f"Error: {refused}. See 'workloadctl logs --help' for what logs "
+              "passes on.", file=sys.stderr)
+        sys.exit(2)
+
+    # --no-pager: journalctl runs as root, and so would its pager. Pipe the
+    # output to a pager instead, which runs as you.
+    cmd = ["journalctl"] + _journal_selection(config, container) + ["--no-pager"]
 
     # Add options
     if args.follow:

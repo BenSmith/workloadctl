@@ -17,8 +17,8 @@ workloadctl logs -f <name>
 
 `logs` shows the last 50 lines of everything the workload wrote: the
 messages podman and systemd logged while starting and stopping it, and the
-output of its containers. Anything after the workload name is passed to
-`journalctl`, so `workloadctl logs <name> -b -p err` works.
+output of its containers. `journalctl`'s options for choosing entries
+work after the workload name, so `workloadctl logs <name> -b -p err` works.
 
 Use `logs` rather than `journalctl -u workload-<name>.service`, which shows
 only the start and stop lines and podman's own messages: the journal files a

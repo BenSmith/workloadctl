@@ -7,7 +7,8 @@ test_cmd_interact_dispatch.py (cmd_exec/cmd_logs dispatch) and test_cmd_cp.py
     (container target + console flag).
   * cmd_incant — user-exists guard, `--` stripping, empty-argv exit(2),
     substrate.control() exit-code propagation.
-  * cmd_logs extra_args passthrough (appended verbatim to the journalctl argv).
+  * cmd_logs extra_args passthrough (appended verbatim to the journalctl argv),
+    check_journal_args's allowlist, and --no-pager.
   * cmd_cp end-to-end success message + the pod.run() failure branches and
     "nothing was copied" branch of _cp_to_container / _cp_from_container that
     test_cmd_cp.py doesn't reach.
@@ -170,6 +171,103 @@ class LogsExtraArgsTest(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["-o", "json"])
         # extra_args present -> default "-n 50" is suppressed.
         self.assertNotIn("-n", cmd)
+
+
+class JournalArgsTest(unittest.TestCase):
+    """check_journal_args: what logs passes on to root's journalctl."""
+
+    def assertPasses(self, *words):
+        cmd_interact.check_journal_args(list(words))
+
+    def assertRefused(self, *words, said):
+        with self.assertRaises(cmd_interact.JournalArgRefused) as caught:
+            cmd_interact.check_journal_args(list(words))
+        self.assertIn(said, str(caught.exception))
+
+    def test_what_chooses_and_shows_entries_passes(self):
+        self.assertPasses("-b", "-p", "err")
+        self.assertPasses("-b", "-1", "-n", "200", "-o", "json")
+        self.assertPasses("-fn5", "-ojson", "-rq")
+        self.assertPasses("--since=1 hour ago", "--until", "now", "-g", "-x")
+        self.assertPasses("--lines=all", "--boot", "--output-fields", "MESSAGE")
+        self.assertPasses("--case-sensitive=false", "--no-pager", "--utc")
+        self.assertPasses("--after-cursor", "s=abc", "--show-cursor")
+
+    def test_options_that_change_or_widen_the_journal_are_refused(self):
+        self.assertRefused("--vacuum-time=1s", said="--vacuum-time")
+        self.assertRefused("--rotate", said="--rotate")
+        self.assertRefused("--cursor-file", "/etc/x", said="--cursor-file")
+        self.assertRefused("-k", said="-k")
+        self.assertRefused("-u", "sshd", said="-u")
+        self.assertRefused("-rk", said="-k")
+        self.assertRefused("-D", "/var/log/journal", said="-D")
+        # getopt takes an unambiguous prefix; the allowlist doesn't.
+        self.assertRefused("--vacuum-t=1s", said="--vacuum-t")
+        self.assertRefused("--follo", said="--follo")
+        # A flag given a value is not the flag.
+        self.assertRefused("--follow=yes", said="--follow")
+
+    def test_a_match_is_refused(self):
+        self.assertRefused("_UID=0", said="'_UID=0' would be a journalctl match")
+        self.assertRefused("-p", "err", "+", "_UID=0", said="'+'")
+        self.assertRefused("--", "-k", said="'--'")
+
+    def test_an_optional_value_that_does_not_parse_is_a_match(self):
+        # journalctl -b peeks at the next word and takes it only if it is a
+        # boot; otherwise the word is a match.
+        self.assertRefused("-b", "_UID=0", said="'_UID=0'")
+        self.assertRefused("-n", "MESSAGE=x", said="'MESSAGE=x'")
+        self.assertRefused("-nfoo", said="'foo' is not a value --lines takes")
+        self.assertPasses("-b", "0123456789abcdef0123456789abcdef-1")
+
+    def test_a_value_the_words_run_out_before(self):
+        self.assertRefused("-p", said="-p needs a value")
+        self.assertRefused("--since", said="--since needs a value")
+
+    def test_a_valued_option_takes_the_next_word_whatever_it_is(self):
+        # As getopt does: -g's value may look like an option or a match.
+        self.assertPasses("-g", "-k")
+        self.assertPasses("--grep", "_UID=0")
+
+
+class LogsRefusalTest(unittest.TestCase):
+    def _logs(self, extra):
+        captured = {}
+
+        class _Single:
+            is_multi = False
+            is_vm = False
+            mode = "single"
+            service_name = "workload-web.service"
+            uid = 10007
+
+            def container_names(self):
+                return ["web"]
+
+            def podman_targets(self):
+                return ["workload-web"]
+
+        class _Sub:
+            def logs(_self, cmd):
+                captured["cmd"] = cmd
+
+        with mock.patch.object(cmd_interact, "WorkloadConfig", lambda n: _Single()), \
+             mock.patch.object(cmd_interact, "get_substrate", lambda c, m: _Sub()):
+            args = argparse.Namespace(workload="web", follow=False, lines=None,
+                                      since=None, extra_args=extra)
+            code, _out, err = _run(cmd_interact.cmd_logs, args, mock.Mock())
+        return code, err, captured.get("cmd")
+
+    def test_a_refused_word_exits_2_and_runs_nothing(self):
+        code, err, cmd = self._logs(["--vacuum-time=1s"])
+        self.assertEqual(code, 2)
+        self.assertIn("Error: journalctl option --vacuum-time is not passed through", err)
+        self.assertIsNone(cmd)
+
+    def test_journalctl_never_pages(self):
+        code, _err, cmd = self._logs([])
+        self.assertIsNone(code)
+        self.assertIn("--no-pager", cmd)
 
 
 class JournalSelectionTest(unittest.TestCase):

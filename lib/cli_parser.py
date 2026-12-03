@@ -279,22 +279,33 @@ def build_parser() -> argparse.ArgumentParser:
     list_parser.set_defaults(func=cmd_list)
     list_parser.add_argument("--json", action="store_true", help="Output in JSON format")
 
-    logs_parser = subparsers.add_parser("logs", help="View workload logs (journalctl wrapper)")
+    logs_parser = subparsers.add_parser(
+        "logs", help="View workload logs (journalctl wrapper)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="journalctl options passed on after WORKLOAD:\n"
+               "  which entries: -n/--lines, -S/--since, -U/--until, -p/--priority,\n"
+               "    -g/--grep, --case-sensitive, -b/--boot, -c/--cursor, --after-cursor\n"
+               "  how they show: -f/--follow, -r/--reverse, -o/--output, --output-fields,\n"
+               "    -a/--all, -x/--catalog, -q/--quiet, -l/--full, --no-full, --no-tail,\n"
+               "    --utc, --no-hostname, --show-cursor, --no-pager\n"
+               "Anything else is refused, matches (FIELD=VALUE, +) included.\n"
+               "journalctl runs with --no-pager; pipe to a pager, as in: logs W | less")
     logs_parser.set_defaults(func=cmd_logs)
     logs_parser.add_argument("-f", "--follow", action="store_true", help="Follow log output")
     logs_parser.add_argument("-n", "--lines", type=int, metavar="N", help="Show last N lines (default: 50)")
     logs_parser.add_argument("--since", metavar="TIME", help="Show logs since TIME")
     logs_parser.add_argument("workload", metavar="WORKLOAD[/CONTAINER]",
                              help="Workload, or workload/container for multi-container workloads")
-    # REMAINDER captures everything after WORKLOAD verbatim and passes it to
-    # journalctl, so any journalctl flag works (-b, -p, -g, -o, -k, -r, ...).
+    # REMAINDER captures everything after WORKLOAD, and cmd_logs passes it to
+    # journalctl if check_journal_args allows every word (-b, -p, -g, -o, -r,
+    # ...; not -k, -u, a match, or anything that changes the journal).
     # The convenience flags above (-f/-n/--since) stay parsed when placed
     # *before* WORKLOAD; after it they ride through REMAINDER, which journalctl
     # handles identically. Must be declared after WORKLOAD so the workload token
     # isn't swallowed into the passthrough.
     logs_parser.add_argument("extra_args", nargs=argparse.REMAINDER,
                              metavar="[-- JOURNALCTL_ARGS]",
-                             help="Additional journalctl arguments (after WORKLOAD)")
+                             help="journalctl options, from those listed below")
 
     # pcap — tcpdump's surface, because the people who reach for this already
     # know tcpdump. A vantage is an interface, which needs no new concept.

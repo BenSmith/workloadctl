@@ -482,8 +482,11 @@ workloadctl logs web -p err -b
 
 `logs` shows the last 50 lines unless you ask for something else. `-f`
 follows, `-n` sets the number of lines and `--since` starts at a time.
-Everything after the workload's name is passed to `journalctl` as it is, so
-any `journalctl` option works there. For a multi-container workload, `logs`
+After the workload's name, `logs` passes on the `journalctl` options that
+choose and format entries, such as `-p`, `-b`, `-g` and `-o`, and refuses
+the rest, matches included: `journalctl` runs as root. The list is in
+[`logs`](../cli.md#logs). It never opens a pager; pipe it to one, as in
+`workloadctl logs web | less`. For a multi-container workload, `logs`
 merges every container's output in time order, and `<workload>/<container>`
 narrows it to one.
 

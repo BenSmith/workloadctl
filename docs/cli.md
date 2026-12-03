@@ -753,9 +753,26 @@ workloadctl logs [-f] [-n N] [--since TIME] <workload>[/<container>] [journalctl
 | `--since TIME` | Start at TIME, in `journalctl`'s format, such as `"1 hour ago"` |
 
 Without `-f`, `-n`, `--since` or any `journalctl` argument, `logs` shows
-the last 50 lines. Everything after the workload is passed to `journalctl`
-unchanged, so `workloadctl logs web -b -p err` works, and `-f`, `-n` and
-`--since` mean the same there. For a container workload `logs` selects
+the last 50 lines. After the workload, `logs` passes on the `journalctl`
+options that choose which of the workload's entries to show and how, so
+`workloadctl logs web -b -p err` works, and `-f`, `-n` and `--since` mean
+the same there:
+
+- **Which entries:** `-n`/`--lines`, `-S`/`--since`, `-U`/`--until`,
+  `-p`/`--priority`, `-g`/`--grep`, `--case-sensitive`, `-b`/`--boot`,
+  `-c`/`--cursor`, `--after-cursor`.
+- **How they show:** `-f`/`--follow`, `-r`/`--reverse`, `-o`/`--output`,
+  `--output-fields`, `-a`/`--all`, `-x`/`--catalog`, `-q`/`--quiet`,
+  `-l`/`--full`, `--no-full`, `--no-tail`, `--utc`, `--no-hostname`,
+  `--show-cursor`, `--no-pager`.
+
+`journalctl` runs as root, so `logs` refuses anything else with exit 2:
+options that change the journal (`--vacuum-time`, `--rotate`), that write a
+file (`--cursor-file`) or that read other entries (`-k`, `-u`, `-D`), and
+every match (`FIELD=VALUE`, `+`), which could widen the selection to the
+whole journal. Long options must be spelled in full. `journalctl` runs with
+`--no-pager`, so its pager never runs as root; pipe the output to one, as
+in `workloadctl logs web | less`, and it runs as you. For a container workload `logs` selects
 the unit's own lines, the containers' output and the entries a systemd
 inside the container forwards; `podman logs` does not work. For a VM it
 shows the VM unit's journal, which holds QEMU's messages, not the guest's.
