@@ -60,11 +60,14 @@ PUBLISHED = {
         "INSPECT_DIGEST_KEY", "RULE_ACTIONS", "Rule", "TLS_DEFAULT",
         "TLS_MODES", "host_matches", "hostname_control_character",
         "hostname_match", "inspect_policy_digest", "matching_rules",
-        "normalise_path", "normalize_hostname"},
+        "normalise_path", "normalize_hostname", "parse_rule", "rule_host"},
     "moatery.inspect_explain": {"document", "report"},
     "moatery.inspect_policy": {"Policy", "policy_from_document"},
     "moatery.request_filter": {
         "REQUEST_FILTERS_DIGEST_KEY", "load_request_filters"},
+    "moatery.rule_draft": {"LITERAL", "Wording", "draft", "groups",
+                           "replay", "said", "written"},
+    "moatery.rule_writes": {"RuleRefused", "allow", "block", "host_name"},
     "moatery.sd_listen": {"NotSocketActivated",
                           "inherited_listening_sockets"},
 }
