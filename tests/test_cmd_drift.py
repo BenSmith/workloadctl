@@ -311,6 +311,27 @@ class WhatWasNotComparedTest(_Staged):
         self.assertIn("the generator refused bad's TOML", err)
         self.assertIn("[network] mode is wrong", err)
 
+    def test_a_toml_that_will_not_parse_is_refused_not_fatal(self):
+        """Its policy document has nothing to be compared against: named in
+        `refused`, and every other workload still compared."""
+        self._stage_keep()
+        self._enable("bad")
+        cfg = Path(self._tmp.name) / "cfg"
+        (cfg / "bad" / "workload.toml").write_text("[network]\n[network]\n")
+        (self.policy_root / "bad").mkdir()
+        (self.policy_root / "bad" / cmd_drift.INSPECT_POLICY_FILE).write_text("{}\n")
+        with mock.patch.object(cmd_drift, "workload_config_path",
+                               lambda name: cfg / name / "workload.toml"):
+            report, err = self._report()
+            [refused] = report["refused"]
+            self.assertEqual(refused["workload"], "bad")
+            self.assertTrue(any("Cannot declare" in e for e in refused["errors"]))
+            self.assertTrue(report["drifted"])
+            self.assertIn("the generator refused bad's TOML", err)
+            # doctor's call, with no dict, is still loud.
+            with self.assertRaises(cmd_drift.UnreadableToml):
+                cmd_drift.collect_policy_drift("bad")
+
     def test_a_named_drift_names_only_its_own_refusal(self):
         self._stage_keep()
         self._enable("keep")

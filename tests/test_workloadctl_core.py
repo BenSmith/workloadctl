@@ -690,12 +690,14 @@ class WorkloadManagerTest(WorkloadConfigTestBase):
 
         mgr = core.WorkloadManager()
         buf = io.StringIO()
+        unreadable = []
         with redirect_stderr(buf):
-            configs = mgr.get_all_configs()
+            configs = mgr.get_all_configs(unreadable=unreadable)
         names = [c.name for c in configs]
         self.assertEqual(names, ["good"])
-        self.assertIn("Warning: Failed to load", buf.getvalue())
+        self.assertIn("Warning: Failed to load broken's workload.toml", buf.getvalue())
         self.assertNotIn("masked", buf.getvalue())
+        self.assertEqual([n for n, _ in unreadable], ["broken"])
 
     def test_get_all_configs_enabled_only(self):
         self._write("en", '[workload]\nname = "en"\n\n[container]\nimage = "x"\n')

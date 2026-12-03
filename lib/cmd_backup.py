@@ -27,6 +27,7 @@ from validation import validate_workload_name
 from workloadctl_core import (
     WorkloadConfig,
     WorkloadManager,
+    format_size,
     require_root,
 )
 from substrate import get_substrate, BackupError
@@ -112,7 +113,7 @@ def _cmd_backup_list(args) -> None:
         return
     for b in backups:
         when = datetime.datetime.fromtimestamp(b["created"]).strftime("%Y-%m-%d %H:%M:%S")
-        print(f"{when}  {b['size_bytes'] / 1e6:9.1f} MB  {b['archive']}")
+        print(f"{when}  {format_size(b['size_bytes']):>9}  {b['archive']}")
 
 
 def cmd_backup(args, manager: WorkloadManager):

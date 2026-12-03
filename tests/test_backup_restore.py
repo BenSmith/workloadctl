@@ -1253,6 +1253,16 @@ class TestBackupList(unittest.TestCase):
         backup_one.assert_not_called()
         emitted.assert_not_called()
 
+    def test_the_text_says_a_small_archive_s_size(self):
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cmd_backup.cmd_backup(argparse.Namespace(
+                all=False, workload="web-db", output=None, consistency="cold",
+                json=False, list=True), mock.Mock())
+        self.assertIn("10.0 B", out.getvalue())
+        self.assertNotIn("0.0 MB", out.getvalue())
+
     def test_all_or_output_is_refused(self):
         from contextlib import redirect_stderr
         for kw in ({"all": True}, {"output": "/tmp/x"}):

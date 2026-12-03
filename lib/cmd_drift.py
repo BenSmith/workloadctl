@@ -249,6 +249,11 @@ def unread_policy_dirs(workload_name=None) -> list:
             and not os.access(d, os.R_OK | os.X_OK)]
 
 
+class UnreadableToml(RuntimeError):
+    """A workload's TOML that will not parse, so its policy document has
+    nothing to be compared against."""
+
+
 def _rendered_policy(name: str) -> str:
     """What this workload's policy document would be, or "" if it has none.
 
@@ -270,7 +275,7 @@ def _rendered_policy(name: str) -> str:
         # state in which the document on disk is least likely to match it, and
         # silently omitting the workload would make "No drift detected" a false
         # all-clear for the one workload most likely to have drifted.
-        raise RuntimeError(f"could not read {path}: {e}") from None
+        raise UnreadableToml(f"could not read {path}: {e}") from None
     # Each substrate renders through its own renderer. A container's `tls` is
     # computed from its rules (container_effective_tls_mode); the VM renderer
     # defaults it to TLS_DEFAULT. Since drift is
@@ -289,8 +294,12 @@ def _rendered_policy(name: str) -> str:
         name, config.get("vm", {}).get("network", {}) or {})
 
 
-def collect_policy_drift(workload_name=None) -> list:
+def collect_policy_drift(workload_name=None, unreadable=None) -> list:
     """Policy-document drift as [(filename, live_text, gen_text)].
+
+    A workload whose TOML will not parse raises UnreadableToml, unless
+    `unreadable` is a dict: then its name is put there with the error and
+    the scan goes on, so one bad TOML does not hide every other document.
 
     The same caller-facing shape as collect_drift, so cmd_drift and doctor
     render it with the unified diff they already have. It is a separate
@@ -323,7 +332,13 @@ def collect_policy_drift(workload_name=None) -> list:
             live_text = policy_file.read_text()
         except OSError as e:
             raise RuntimeError(f"could not read {policy_file}: {e}") from None
-        gen_text = _rendered_policy(name)
+        try:
+            gen_text = _rendered_policy(name)
+        except UnreadableToml as e:
+            if unreadable is None:
+                raise
+            unreadable[name] = str(e)
+            continue
         if gen_text is None:
             # No renderer for this substrate yet -- see _rendered_policy. Not
             # "no drift": nothing was compared, and saying otherwise would be
@@ -363,10 +378,19 @@ def cmd_drift(args, manager):
 
     try:
         diffs, refused = collect_drift_report(workload_name)
-        policy_diffs = collect_policy_drift(workload_name)
+        unreadable: dict[str, str] = {}
+        policy_diffs = collect_policy_drift(workload_name, unreadable)
     except RuntimeError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
+    # A TOML that will not parse is refused too: the generator refuses it
+    # as well where the workload is enabled, and its policy document, if
+    # it has one, is compared against nothing. Named, never skipped, so a
+    # bad TOML is not a false all-clear.
+    for name, said in unreadable.items():
+        errors = refused.setdefault(name, [])
+        if said not in errors:
+            errors.append(said)
     unread = unread_policy_dirs(workload_name)
 
     # Said on stderr in both modes: what drift could not compare, so that "no
@@ -405,19 +429,20 @@ def cmd_drift(args, manager):
                  "diff": "".join(_render(fname, live_text, gen_text))}
                 for fname, live_text, gen_text in policy_diffs]
         print(json.dumps({
-            "drifted": bool(out or docs),
+            "drifted": bool(out or docs or refused),
             "units": out,
             "documents": docs,
             # Whether every policy document was compared; false without root.
             "policies_compared": not unread,
-            # The workloads whose TOML the generator refused, each with the
-            # error lines it gave: their units are in `units` as removed.
+            # The workloads whose TOML the generator refused or that will
+            # not parse, each with the errors: their units are in `units`
+            # as removed. Any of them makes `drifted` true.
             "refused": [{"workload": name, "errors": errors}
                         for name, errors in refused.items()],
         }, indent=2))
-        sys.exit(1 if (out or docs) else 0)
+        sys.exit(1 if (out or docs or refused) else 0)
 
-    if not diffs and not policy_diffs:
+    if not diffs and not policy_diffs and not refused:
         if unread:
             print("No drift detected in the units; the egress policies were "
                   "not compared")

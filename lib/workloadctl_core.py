@@ -830,8 +830,11 @@ class WorkloadManager:
         """
         return self.podman(config).image_id(config.image)
 
-    def get_all_configs(self, enabled_only=False) -> list[WorkloadConfig]:
-        """Get all workload configs"""
+    def get_all_configs(self, enabled_only=False,
+                        unreadable: list | None = None) -> list[WorkloadConfig]:
+        """Get all workload configs. One that will not load is warned of by
+        name and left out; where `unreadable` is a list, (name, error) is
+        appended to it for each."""
         configs = []
         for name, path in iter_workloads():
             try:
@@ -841,7 +844,10 @@ class WorkloadManager:
             except WorkloadMasked:
                 pass  # Intentionally masked; not a warning
             except Exception as e:
-                print(f"Warning: Failed to load {path.name}: {e}", file=sys.stderr)
+                print(f"Warning: Failed to load {name}'s {path.name}: {e}",
+                      file=sys.stderr)
+                if unreadable is not None:
+                    unreadable.append((name, str(e)))
         return configs
 
     def user_exists(self, config: WorkloadConfig) -> bool:

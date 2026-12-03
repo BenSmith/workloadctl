@@ -250,6 +250,7 @@ class TestCmdList(unittest.TestCase):
                 cmd_inspect.cmd_list(_args(json=True, workload=None), manager)
             data = json.loads(buf.getvalue())
             self.assertEqual(data['workloads'], [])
+            self.assertEqual(data['unreadable'], [])
 
     def test_list_human_no_configs(self):
         with _MultiWorkloadDir({}):
@@ -293,6 +294,28 @@ class TestCmdList(unittest.TestCase):
             self.assertIn('WARNING', out)
             self.assertIn('workload-setup.service failed', out)
             self.assertIn('a' * 12, out)
+
+    def test_list_carries_a_workload_whose_toml_will_not_load(self):
+        with _MultiWorkloadDir({'test-wl': MINIMAL_TOML,
+                                 'broken': '[network]\n[network]\n'}):
+            manager = self._manager()
+            with patch.object(cmd_inspect, 'service_active',
+                              return_value=(True, 'active')):
+                buf = io.StringIO()
+                with patch('sys.stdout', buf), patch('sys.stderr', io.StringIO()):
+                    cmd_inspect.cmd_list(_args(json=True, workload=None), manager)
+                data = json.loads(buf.getvalue())
+                self.assertEqual([w['name'] for w in data['workloads']], ['test-wl'])
+                [row] = data['unreadable']
+                self.assertEqual(row['name'], 'broken')
+                self.assertEqual(row['state'], 'active')
+                self.assertFalse(row['enabled'])
+                self.assertIn('network', row['error'])
+
+                buf = io.StringIO()
+                with patch('sys.stdout', buf), patch('sys.stderr', io.StringIO()):
+                    cmd_inspect.cmd_list(_args(json=False, workload=None), manager)
+                self.assertIn("'broken' (active) is not listed", buf.getvalue())
 
     def test_list_json_uid_lookup_failure_yields_none(self):
         from workloadctl_core import WorkloadUserNotFound

@@ -11,7 +11,8 @@ import subprocess
 import deployment
 from config_parser import workload_root_dir
 from workload_lib import (
-    HOST_USERNS_OPT_IN, WORKLOADCTL_VERSION, workload_config_dir,
+    ENABLED_MARKER_NAME, HOST_USERNS_OPT_IN, WORKLOADCTL_VERSION,
+    workload_config_dir, workload_service_name,
 )
 from cmd_drift import units_differ_from_this_build
 from run_files import (
@@ -19,7 +20,7 @@ from run_files import (
 )
 from validation import uses_host_userns
 from service_runtime import parse_active_since, systemctl_show
-from substrate import get_substrate
+from substrate import get_substrate, service_active
 from workloadctl_core import (
     WorkloadConfig,
     WorkloadManager,
@@ -40,9 +41,23 @@ def _filtered(config, manager) -> bool:
     return bool(get_substrate(config, manager).uses_inspect())
 
 
+def _unreadable_rows(unreadable) -> list[dict]:
+    """A row for each workload whose TOML will not load: what can be said
+    without it. It may still be running, on the units its last good TOML
+    made, so it is listed rather than left out."""
+    rows = []
+    for name, error in unreadable:
+        enabled = (workload_config_dir() / name / ENABLED_MARKER_NAME).exists()
+        state = service_active(workload_service_name(name))[1] or None
+        rows.append({"name": name, "enabled": enabled, "state": state,
+                     "error": error})
+    return rows
+
+
 def cmd_list(args, manager: WorkloadManager):
     """List all available workloads"""
-    configs = manager.get_all_configs()
+    unreadable: list = []
+    configs = manager.get_all_configs(unreadable=unreadable)
 
     if args.json:
         workloads = []
@@ -89,13 +104,16 @@ def cmd_list(args, manager: WorkloadManager):
                 "username": config.username,
                 "uid": uid
             })
-        print(json.dumps({"workloads": workloads}, indent=2))
+        # Not rows of "workloads": these have none of a row's other keys.
+        print(json.dumps({"workloads": workloads,
+                          "unreadable": _unreadable_rows(unreadable)},
+                         indent=2))
         return
 
     print(f"Available workloads in {workload_config_dir()}:")
     print()
 
-    if not configs:
+    if not configs and not unreadable:
         print("  No workload configs found")
         return
 
@@ -161,6 +179,12 @@ def cmd_list(args, manager: WorkloadManager):
 
     print()
     print("  Use 'workloadctl status <name>' for details on a specific workload.")
+
+    for row in _unreadable_rows(unreadable):
+        print()
+        print(f"  WARNING: '{row['name']}' ({row['state'] or 'unknown'}) "
+              f"is not listed: its TOML will not load: {row['error']}")
+        print(f"           Run 'workloadctl validate {row['name']}' to see why.")
 
     if failed_workloads:
         print()
