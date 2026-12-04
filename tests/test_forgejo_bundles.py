@@ -65,6 +65,7 @@ class TestRunnerScope(unittest.TestCase):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Forge)
         server.calls = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         url = "http://127.0.0.1:%d" % server.server_port
         lines = ["[vm.cloud_init.template_vars]",
