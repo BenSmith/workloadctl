@@ -35,6 +35,7 @@ import diagnose_battery     # noqa: E402
 import cmd_edit             # noqa: E402
 import edit_as_user         # noqa: E402
 import provisioning         # noqa: E402
+import run_files            # noqa: E402
 import cmd_validate         # noqa: E402
 from workloadctl_core import WorkloadConfig, WorkloadManager  # noqa: E402
 
@@ -1900,6 +1901,12 @@ class CmdEditTomlTest(unittest.TestCase):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.object(workload_lib, "WORKLOAD_CONFIG_DIR", self.tmp))
         self.enterContext(mock.patch.object(cmd_edit, "require_root", lambda: None))
+        # The units and the stamp a rules-only edit leaves, in a /run of
+        # the test's own.
+        self.run = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(run_files, "RUN_SYSTEMD_SYSTEM", self.run))
+        self.enterContext(mock.patch.object(run_files, "UNITS_CURRENT_DIR",
+                                            self.run / "units-current"))
         (self.tmp / "app").mkdir()
         self.cfg_path = self.tmp / "app" / "workload.toml"
         self.orig = '[workload]\nname = "app"\n\n[container]\nimage = "localhost/app:latest"\n'
@@ -2087,7 +2094,8 @@ class CmdEditTomlTest(unittest.TestCase):
 
     def _rules_edit(self, new_tail, *, active=True):
         (self.tmp / "app" / ".enabled").touch()
-        self.cfg_path.write_text(self.orig + self.FILTERED)
+        if self.cfg_path.read_text() != self.orig + self.FILTERED:
+            self.cfg_path.write_text(self.orig + self.FILTERED)
         calls = []
 
         def systemctl(argv, **kw):
@@ -2130,6 +2138,37 @@ class CmdEditTomlTest(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertEqual(self.written, [])
         self.assertIn("next starts", out)
+
+    def _with_units(self, *, stale):
+        # Units written at 1000; a TOML at 2000 is newer than they are.
+        unit = self.run / "workload-app.service"
+        unit.write_text("x")
+        os.utime(unit, (1000, 1000))
+        self.cfg_path.write_text(self.orig + self.FILTERED)
+        os.utime(self.cfg_path, (2000, 2000) if stale else (500, 500))
+
+    RULE = ('\n[[network.rule]]\nmethod = "*"\nhost = "b.example"\n'
+            'path = "*"\naction = "block"\n')
+
+    def test_a_rules_only_edit_leaves_the_units_current(self):
+        self._with_units(stale=False)
+        self._rules_edit(self.RULE)
+        self.assertFalse(run_files.units_outdated("app"))
+
+    def test_a_rules_only_edit_of_a_stopped_workload_leaves_them_current(self):
+        self._with_units(stale=False)
+        self._rules_edit(self.RULE, active=False)
+        self.assertFalse(run_files.units_outdated("app"))
+
+    def test_a_rules_only_edit_does_not_hide_an_earlier_edit(self):
+        self._with_units(stale=True)
+        self._rules_edit(self.RULE)
+        self.assertTrue(run_files.units_outdated("app"))
+
+    def test_an_edit_beside_the_rules_leaves_the_units_stale(self):
+        self._with_units(stale=False)
+        self._rules_edit('\n[security]\nprivileged = false\n')
+        self.assertTrue(run_files.units_outdated("app"))
 
     def test_anything_beside_the_rules_asks_as_before(self):
         code, out, calls, asked = self._rules_edit(

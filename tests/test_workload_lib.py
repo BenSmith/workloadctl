@@ -1862,11 +1862,13 @@ class TestUnitsOutdated(unittest.TestCase):
         self._patches = [
             patch.object(workload_lib, "WORKLOAD_CONFIG_DIR", self.cfgdir),
             patch.object(run_files, "RUN_SYSTEMD_SYSTEM", self.rundir),
+            patch.object(run_files, "UNITS_CURRENT_DIR", root / "units-current"),
         ]
         for p in self._patches:
             p.start()
         self.cfg = self.cfgdir / "foo" / "workload.toml"
         self.unit = self.rundir / "workload-foo.service"
+        self.stamp = root / "units-current" / "foo"
 
     def tearDown(self):
         for p in self._patches:
@@ -1893,6 +1895,25 @@ class TestUnitsOutdated(unittest.TestCase):
         os.utime(self.unit, (1000, 1000))
         self.cfg.write_text("x")
         os.utime(self.cfg, (2000, 2000))
+        self.assertTrue(run_files.units_outdated("foo"))
+
+    def test_a_stamp_after_the_edit_says_the_units_are_current(self):
+        # A rules-only edit: the TOML moved, the units did not need to.
+        self.unit.write_text("x")
+        os.utime(self.unit, (1000, 1000))
+        self.cfg.write_text("x")
+        os.utime(self.cfg, (2000, 2000))
+        run_files.mark_units_current("foo")
+        os.utime(self.stamp, (2000, 2000))
+        self.assertFalse(run_files.units_outdated("foo"))
+
+    def test_an_edit_after_the_stamp_is_stale_again(self):
+        self.unit.write_text("x")
+        os.utime(self.unit, (1000, 1000))
+        run_files.mark_units_current("foo")
+        os.utime(self.stamp, (2000, 2000))
+        self.cfg.write_text("x")
+        os.utime(self.cfg, (3000, 3000))
         self.assertTrue(run_files.units_outdated("foo"))
 
     def test_slack_swallows_same_second_enable(self):

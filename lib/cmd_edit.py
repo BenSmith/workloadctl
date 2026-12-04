@@ -23,7 +23,7 @@ from egress_policy import vm_uses_inspect
 import inspect_arm
 from edit_as_user import EditRefused, edit_copy, editor_argv
 from workload_lib import bundle_file, replace_file_atomically, workload_config_path
-from run_files import workload_service_units
+from run_files import mark_units_current, units_outdated, workload_service_units
 from workloadctl_core import WorkloadConfig, WorkloadManager, require_root
 from provisioning import regenerate_units
 from service_runtime import restart_workload_service
@@ -331,6 +331,9 @@ def cmd_edit(args, manager: WorkloadManager):
         print("No changes made")
         backup_path.unlink()
         return
+    # Asked before the write: whether the units match the TOML as it was,
+    # which a rules-only edit leaves them doing.
+    units_were_current = not units_outdated(args.workload)
     replace_file_atomically(config_path, edited)
 
     print()
@@ -377,6 +380,8 @@ def cmd_edit(args, manager: WorkloadManager):
         # Only the egress rules changed: applied at once, by the inspector
         # alone, without a question or a restart of the workload.
         applied = _apply_rules(config.name, config.config)
+        if units_were_current:
+            mark_units_current(config.name)
         if applied:
             print("✓ Rules applied: the inspector restarted with them")
         else:

@@ -398,7 +398,26 @@ def units_outdated(name: str) -> bool:
         config_mtime = workload_config_path(name).stat().st_mtime
     except OSError:
         return False
+    try:
+        unit_mtime = max(unit_mtime, (UNITS_CURRENT_DIR / name).stat().st_mtime)
+    except OSError:
+        pass
     return config_mtime > unit_mtime + 1.0
+
+
+# Where `edit` records that the units were still current after it changed
+# the TOML: an edit of the egress rules alone is applied without
+# regenerating them (the rules live in the inspector's policy document, not
+# in a unit), so the TOML is newer than units that are nonetheless up to
+# date. In /run beside the units, so both go at a reboot; a stamp older
+# than the unit, as after a later enable, has no say.
+UNITS_CURRENT_DIR = Path("/run/workloadctl/units-current")
+
+
+def mark_units_current(name: str) -> None:
+    """Record that `name`'s units match its TOML as of now."""
+    UNITS_CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+    (UNITS_CURRENT_DIR / name).touch()
 
 
 # What unit_generator_version() reports for a unit that carries the provenance
