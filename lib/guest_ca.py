@@ -9,6 +9,8 @@ egress_ca's; this module decides only where a guest finds it.
 Installed to /usr/libexec/workloadctl/guest_ca.py.
 """
 
+from pathlib import Path
+
 from moatery.egress_ca import ca_dir
 
 
@@ -47,7 +49,7 @@ def host_trust_bundle(ca_pem: bytes, bundles=SYSTEM_BUNDLES) -> bytes:
     """The first of `bundles` that holds anything, then the CA."""
     for path in bundles:
         try:
-            roots = open(path, "rb").read()
+            roots = Path(path).read_bytes()
         except OSError:
             continue
         if roots.strip():
