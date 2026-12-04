@@ -1974,6 +1974,34 @@ class CmdEditTomlTest(unittest.TestCase):
         self.assertEqual(captured[0][:-1], ["code", "--wait"])
         self.assertEqual(Path(captured[0][-1]).parent, edit_as_user.EDIT_DIR)
 
+    def test_the_editor_is_chosen_as_sudoedit_chooses_it(self):
+        # --editor first, since an argument needs no SETENV through sudo;
+        # then SUDO_EDITOR, VISUAL, EDITOR, the first set; then nano.
+        argv = edit_as_user.editor_argv
+        env = {"SUDO_EDITOR": "", "VISUAL": "vi", "EDITOR": "emacs -nw"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(argv("code --wait"), ["code", "--wait"])
+            self.assertEqual(argv(None), ["vi"])
+            os.environ["SUDO_EDITOR"] = "hx"
+            self.assertEqual(argv(None), ["hx"])
+            for name in env:
+                os.environ[name] = ""
+            self.assertEqual(argv(None), ["nano"])
+
+    def test_edit_runs_the_editor_given_by_option(self):
+        ns = argparse.Namespace(workload="app", file=None, yes=False,
+                                editor="myother --wait")
+        captured = []
+
+        def run_side_effect(argv, **kw):
+            captured.append(list(argv))
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(cmd_edit.subprocess, "run", side_effect=run_side_effect):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                cmd_edit.cmd_edit(ns, self.manager)
+        self.assertEqual(captured[0][:-1], ["myother", "--wait"])
+
     def test_malformed_editor_falls_back_to_nano(self):
         # Regression: a malformed $EDITOR (unbalanced quote) must not crash
         # cmd_edit with an uncaught shlex ValueError — it falls back to nano.

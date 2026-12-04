@@ -31,19 +31,41 @@ class EditRefused(Exception):
     """The edited copy is not one root will read back."""
 
 
-def editor_argv() -> list:
-    """Return the argv for the user's $EDITOR.
+EDITOR_VARIABLES = ("SUDO_EDITOR", "VISUAL", "EDITOR")
+
+
+def editor_argv(editor: str | None = None) -> list:
+    """Return the argv for the user's editor: `editor` (--editor), else the
+    first of SUDO_EDITOR, VISUAL and EDITOR that is set, as sudoedit reads
+    them, else nano.
+
+    sudo's env_reset drops all three before workloadctl starts, which is why
+    --editor exists: an argument reaches it where a variable would need
+    SETENV in sudoers. Either is safe to honour, since the editor runs as
+    the user who ran sudo (edit_copy), never as root for them.
 
     Split so a value carrying flags (e.g. "code --wait", "emacs -nw") is honored
     instead of being treated as one impossible argv[0]. Falls back to nano if
-    $EDITOR is unset/empty, or malformed (unbalanced quotes make shlex.split
-    raise ValueError) rather than crashing `workloadctl edit`.
+    the value is malformed (unbalanced quotes make shlex.split raise
+    ValueError) rather than crashing `workloadctl edit`.
     """
+    source, value = "--editor", editor
+    if not value:
+        source, value = next(((f"${name}", os.environ[name]) for name in EDITOR_VARIABLES
+                              if os.environ.get(name)), ("", ""))
     try:
-        return shlex.split(os.environ.get("EDITOR", "") or "nano") or ["nano"]
+        return shlex.split(value or "nano") or ["nano"]
     except ValueError:
-        print("Warning: $EDITOR is malformed; falling back to nano", file=sys.stderr)
+        print(f"Warning: {source} is malformed; falling back to nano", file=sys.stderr)
         return ["nano"]
+
+
+def add_editor_argument(parser) -> None:
+    """--editor, for a verb that opens one."""
+    parser.add_argument(
+        "--editor", metavar="CMD",
+        help="the editor to run, as you, split as a shell would (default: "
+             "$SUDO_EDITOR, $VISUAL or $EDITOR where sudo kept them, else nano)")
 
 
 def invoking_user() -> pwd.struct_passwd | None:

@@ -45,6 +45,11 @@ sys.dont_write_bytecode = True
 # a local root patch one in.
 os.environ.setdefault("WORKLOAD_LOCAL_BUNDLES_DIR", "/nonexistent/workloadctl-test-bundles")
 
+# The editor tests set EDITOR; a developer's SUDO_EDITOR or VISUAL would come
+# first (editor_argv) and run instead.
+for _name in ("SUDO_EDITOR", "VISUAL"):
+    os.environ.pop(_name, None)
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
 

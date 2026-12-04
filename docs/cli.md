@@ -44,7 +44,7 @@ user.
 | [`restart`](#restart) | Restart a workload on its existing units, without applying TOML edits |
 | [`restore`](#restore) | Restore a workload from a `backup` archive |
 | [`rollback`](#rollback) | Go back to the previous container image or VM disk generation |
-| [`rules`](#rules) | Draft egress rules from a workload's record, in `$EDITOR`, and print their TOML |
+| [`rules`](#rules) | Draft egress rules from a workload's record, in an editor, and print their TOML |
 | [`secret`](#secrets) | Manage sealed credentials: `create`, `list`, `show`, `rotate`, `delete`, `export`, `import` |
 | [`shell`](#shell) | Open a shell in a container, or in a VM over SSH or its serial console |
 | [`start`](#start) | Start a workload without changing whether it starts at boot |
@@ -369,16 +369,17 @@ reference](schema-reference.toml).
 Edit a workload's TOML, or override one of its bundle's control files.
 
 ```
-sudo workloadctl edit [-y] <workload>
-sudo workloadctl edit <workload> <file>
+sudo workloadctl edit [-y] [--editor CMD] <workload>
+sudo workloadctl edit [--editor CMD] <workload> <file>
 ```
 
 | Option | Description |
 |---|---|
 | `<file>` | A control file to override, such as `Containerfile` or `rootfs/etc/app.conf` |
 | `-y`, `--yes` | Apply the edited TOML without asking |
+| `--editor CMD` | The editor to run, split as a shell would; see below |
 
-**The TOML.** `edit` opens the TOML in `$EDITOR` (`nano` if unset). If you
+**The TOML.** `edit` opens the TOML in the editor. If you
 change nothing, it stops there. Otherwise it validates the file. On a
 failure it asks whether to put the previous file back, keeping your edit
 unless you answer `y`, and exits 1. On success it shows the change as a
@@ -410,6 +411,14 @@ files](manual/04-containers.md#changing-a-bundles-files).
 plugins and configuration never run as root. When it exits, root reads the
 copy back, only if it is still that user's own regular file, and writes it
 in place. Run as root without sudo, the editor runs as root.
+
+**Which editor.** `--editor`, else the first of `$SUDO_EDITOR`, `$VISUAL`
+and `$EDITOR` that is set, as sudoedit reads them, else `nano`. sudo
+resets the environment before `workloadctl` starts, so the variables
+reach it only where sudoers keeps them (`env_keep`) or lets you set them
+(`SETENV`, which a rule for `workloadctl` alone does not give);
+`--editor "$VISUAL"` needs neither. It is safe to pass any editor, since
+it runs as you.
 
 [↑ top](#workloadctl-command-reference)
 
@@ -1259,17 +1268,18 @@ moatery refuses.
 
 ### `rules`
 
-Draft egress rules from a workload's record, in `$EDITOR`, as moathut's
+Draft egress rules from a workload's record, in an editor, as moathut's
 `rules` drafts a hut's, and print their TOML.
 
 ```
-sudo workloadctl rules <workload> [HOST] [--since WHEN]
+sudo workloadctl rules <workload> [HOST] [--since WHEN] [--editor CMD]
 ```
 
 | Argument | Description |
 |---|---|
 | `HOST` | Only the requests to this host, or to a `*.SUFFIX` pattern |
 | `--since WHEN` | Only the requests since `WHEN`: a time, or a window such as `90m`, `12h`, `7d` or `2w` |
+| `--editor CMD` | The editor, as for [`edit`](#edit) |
 
 The record's requests, grouped by method, host and path, open in the editor
 (run as the user who ran `sudo`, as `edit` runs it), one line each with what

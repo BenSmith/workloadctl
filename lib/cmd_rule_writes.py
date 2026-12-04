@@ -292,7 +292,7 @@ def cmd_rules(args, manager):
     text, original = draft(policy, grouped, narrow, wording=said_how)
     while True:
         try:
-            code, edited = edit_copy(text.encode(), editor_argv(),
+            code, edited = edit_copy(text.encode(), editor_argv(getattr(args, "editor", None)),
                                      prefix=f"{name}-", suffix="-rules.txt")
         except EditRefused as exc:
             cli_log.error(str(exc))

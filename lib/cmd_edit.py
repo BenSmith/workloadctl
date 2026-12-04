@@ -224,7 +224,7 @@ def _edit_control_file(args, manager: WorkloadManager):
 
     before = override.read_bytes()
     try:
-        code, edited = edit_copy(before, editor_argv(), prefix=f"{name}-",
+        code, edited = edit_copy(before, editor_argv(getattr(args, "editor", None)), prefix=f"{name}-",
                                  suffix=f"-{Path(rel).name}")
         if code != 0:
             print(f"Editor exited with error code {code}", file=sys.stderr)
@@ -316,7 +316,7 @@ def cmd_edit(args, manager: WorkloadManager):
     # The editor gets a copy, as the user who ran sudo (edit_as_user); the
     # config is written only once it exits.
     try:
-        code, edited = edit_copy(original.encode(), editor_argv(),
+        code, edited = edit_copy(original.encode(), editor_argv(getattr(args, "editor", None)),
                                  prefix=f"{args.workload}-", suffix=".toml")
     except EditRefused as e:
         print(f"Error: {e}; the config was not changed", file=sys.stderr)

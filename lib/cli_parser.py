@@ -16,6 +16,7 @@ from cmd_diagnose import cmd_diagnose
 from cmd_edit import cmd_edit
 from cmd_egress import add_arguments as egress_arguments, cmd_egress
 from cmd_explain import add_arguments as explain_arguments, cmd_explain
+from edit_as_user import add_editor_argument
 from cmd_rule_writes import (add_rules_arguments as rules_arguments,
                              add_suggest_arguments as suggest_arguments,
                              cmd_rules, cmd_suggest)
@@ -191,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-y", "--yes", action="store_true",
         help="Apply changes without the interactive confirmation prompt",
     )
+    add_editor_argument(edit_parser)
 
     # egress — the reader for the per-request record the inspector writes.
     # A read verb, so its --json means "print the records" rather than the
@@ -222,9 +224,10 @@ def build_parser() -> argparse.ArgumentParser:
     suggest_arguments(suggest_parser)
     rules_parser = subparsers.add_parser(
         "rules", help="Draft rules from a workload's egress record, in "
-                      "$EDITOR, and print their TOML")
+                      "an editor, and print their TOML")
     rules_parser.set_defaults(func=cmd_rules)
     rules_arguments(rules_parser)
+    add_editor_argument(rules_parser)
 
     enable_parser = subparsers.add_parser("enable", help="Enable and start a workload",
                                           parents=[mutating])

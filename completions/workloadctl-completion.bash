@@ -172,7 +172,7 @@ _workload_ctl_completion() {
             ;;
         rules)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--since" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--since --editor" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             fi
@@ -225,7 +225,7 @@ _workload_ctl_completion() {
         edit)
             # cword 2: workload name; cword 3+: optional control file or -y/--yes
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "-y --yes" -- "$cur") )
+                COMPREPLY=( $(compgen -W "-y --yes --editor" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             elif [[ $cword -eq 3 ]]; then
