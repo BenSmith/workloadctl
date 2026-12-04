@@ -361,7 +361,10 @@ def cmd_edit(args, manager: WorkloadManager):
 
     print()
     print("Validation passed. Changes:")
-    print()
+    # Flushed first: diff writes to the same fd unbuffered, and on a pipe
+    # (ssh, a script) the heading would otherwise come out after the diff,
+    # leaving "Changes:" looking empty.
+    print(flush=True)
     subprocess.run(["diff", "-u", str(backup_path), str(config_path)])
     print()
 
