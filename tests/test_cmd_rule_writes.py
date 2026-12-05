@@ -88,6 +88,13 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("nothing to add", out)
 
+    def test_json_with_nothing_to_add_is_still_one_object(self):
+        code, out = suggest("api.example.com", method=["GET"], json=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {
+            "workload": "app", "section": "vm.network", "add": [],
+            "replaces": [], "internal": [], "toml": ""})
+
     def test_a_keyed_host_keeps_its_key_by_the_name_the_toml_gives_it(self):
         code, out = suggest("keyed.example.com", method=["GET"],
                             path=["/x"], credential="token")

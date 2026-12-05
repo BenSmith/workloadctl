@@ -50,6 +50,7 @@ Each report's top-level keys. What the rows inside hold is in
 | `images --json` | `images`, `total`, `unreadable` (each `workload`, `error`) | |
 | `explain --json W` | `workload`, `origin`, `path`, `asked_config`, `tls`, `default`, and `rules` or `explain` | |
 | `egress --json W` | `workload`, `records`, `generations`, `limit`, `malformed`, `truncated` | |
+| `suggest --json W HOST` | `workload`, `section`, `add`, `replaces`, `internal`, `toml`; with nothing to add, `add`, `replaces` and `internal` empty and `toml` `""` | |
 | `backup --json` | `backups`, `failed`, `failures` (each `workload`, `error`) | yes |
 
 `info --files`'s `source` is `override`, `local`, `shipped`, `absolute`

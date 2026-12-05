@@ -212,7 +212,13 @@ def cmd_suggest(args, manager):
         cli_log.error(str(exc))
         return 1
     if after is None:
-        print(f"{name}'s rules say so already: nothing to add")
+        if json_mode:
+            section, _ = _section(config)
+            print(json.dumps({"workload": name, "section": section, "add": [],
+                              "replaces": [], "internal": [], "toml": ""},
+                             indent=2))
+        else:
+            print(f"{name}'s rules say so already: nothing to add")
         return 0
     try:
         policy_from_document(after)

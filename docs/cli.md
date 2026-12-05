@@ -1253,7 +1253,7 @@ sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path P
 | `--status N` | With `--block`, what a blocked request is answered (default: `403`) |
 | `--credential NAME` | Key the allow with this `[[network.credential]]` |
 | `--internal` | `HOST` resolves into your network: an `internal` entry too |
-| `--json` | Print `section`, `add`, `replaces`, `internal` and `toml` as JSON |
+| `--json` | Print `workload`, `section`, `add`, `replaces`, `internal` and `toml` as JSON; with nothing to add, the lists empty and `toml` `""` |
 
 It writes nothing. It prints the `[[network.rule]]` (or
 `[[vm.network.rule]]`) tables to add with `workloadctl edit`, which applies
