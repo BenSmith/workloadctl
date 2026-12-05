@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import re
 import tomllib
 import unittest
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import cmd_rule_writes
+import edit_as_user
 
 TOML = '''
 [vm.network]
@@ -163,6 +165,25 @@ class RulesDraftTest(unittest.TestCase):
         code, out, _ = self._rules(lambda text: text)
         self.assertEqual(code, 0)
         self.assertIn("nothing to add", out)
+
+    @unittest.skipIf(os.getuid() == 0, "needs a user sudo could have run for")
+    def test_the_draft_s_editor_runs_as_the_sudo_user(self):
+        seen = []
+
+        def editor(argv, **kw):
+            seen.append((argv[0], kw.get("user")))
+            return mock.Mock(returncode=0)
+
+        with mock.patch.dict(os.environ, {"SUDO_UID": str(os.getuid())}), \
+                mock.patch.object(cmd_rule_writes, "read_records",
+                                  return_value=(list(RECORD), 0, [])), \
+                mock.patch.object(edit_as_user.subprocess, "run", editor), \
+                mock.patch.object(cmd_rule_writes, "_ask_again",
+                                  return_value=False):
+            code, out = run(cmd_rules_func(), host=None, since=None,
+                            editor="myother")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(seen, [("myother", os.getuid())])
 
     def test_an_empty_record_opens_no_editor(self):
         code, out, draft = self._rules(lambda text: text, records=[])

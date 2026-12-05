@@ -410,7 +410,9 @@ files](manual/04-containers.md#changing-a-bundles-files).
 `/var/tmp` owned by the user who ran sudo, and runs as that user, so its
 plugins and configuration never run as root. When it exits, root reads the
 copy back, only if it is still that user's own regular file, and writes it
-in place. Run as root without sudo, the editor runs as root.
+in place. Run as root without sudo, the editor runs as root. Where
+sudo names a user who is no user here, nothing is opened, rather than
+run that user's editor as root.
 
 **Which editor.** `--editor`, else the first of `$SUDO_EDITOR`, `$VISUAL`
 and `$EDITOR` that is set, as sudoedit reads them, else `nano`. sudo

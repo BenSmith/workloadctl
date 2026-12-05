@@ -103,6 +103,18 @@ class EditCopyTest(unittest.TestCase):
                 self.assertRaises(edit_as_user.EditRefused):
             self._edit(editor, sudo_uid=other.pw_uid)
 
+    def test_a_sudo_uid_that_is_no_user_here_is_refused_not_run_as_root(self):
+        # Run as root instead, the --editor sudo's user gave would be a
+        # root shell for them.
+        ran = []
+        nobody = max(p.pw_uid for p in pwd.getpwall()) + 1
+        for given in (str(nobody), "ben"):
+            with self.subTest(SUDO_UID=given), \
+                    self.assertRaises(edit_as_user.EditRefused):
+                self._edit(lambda argv, **kw: ran.append(argv), sudo_uid=given)
+        self.assertEqual(ran, [])
+        self.assertEqual(list(self.dir.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

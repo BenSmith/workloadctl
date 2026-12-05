@@ -28,7 +28,8 @@ EDIT_DIR = Path("/var/tmp")
 
 
 class EditRefused(Exception):
-    """The edited copy is not one root will read back."""
+    """An edit root will not make: an editor it would have to run as root
+    for someone, or a copy it will not read back."""
 
 
 EDITOR_VARIABLES = ("SUDO_EDITOR", "VISUAL", "EDITOR")
@@ -69,17 +70,28 @@ def add_editor_argument(parser) -> None:
 
 
 def invoking_user() -> pwd.struct_passwd | None:
-    """The user sudo ran this for, or None where it was root itself."""
-    try:
-        uid = int(os.environ.get("SUDO_UID", ""))
-    except ValueError:
+    """The user sudo ran this for, or None where it was root itself.
+
+    Raises EditRefused where sudo names a user it cannot be: a SUDO_UID
+    that is not a number, or is no user here. Running the editor as root
+    then would hand that user's --editor a root shell, the very thing
+    edit_copy is for.
+    """
+    given = os.environ.get("SUDO_UID", "")
+    if not given:
         return None
+    try:
+        uid = int(given)
+    except ValueError:
+        raise EditRefused(f"SUDO_UID is {given!r}, not a user id; "
+                          "the editor would run as root") from None
     if uid == 0:
         return None
     try:
         return pwd.getpwuid(uid)
     except KeyError:
-        return None
+        raise EditRefused(f"sudo ran this for uid {uid}, who is no user "
+                          "here; the editor would run as root") from None
 
 
 def _user_env(user: pwd.struct_passwd) -> dict:
@@ -96,7 +108,8 @@ def edit_copy(content: bytes, editor_argv: list, *, prefix: str,
     """(the editor's exit status, the copy's contents after it), the copy
     holding `content` first; None for the contents where the editor
     failed. Runs the editor as invoking_user() where there is one, else as
-    this process. Raises EditRefused for a copy it will not read back."""
+    this process. Raises EditRefused, before any copy is made, for a user
+    sudo names who is not one here, and for a copy it will not read back."""
     user = invoking_user()
     fd, name = tempfile.mkstemp(dir=EDIT_DIR, prefix=prefix, suffix=suffix)
     path = Path(name)

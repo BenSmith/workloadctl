@@ -14,6 +14,7 @@ import io
 import ipaddress
 import json
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -1298,6 +1299,23 @@ class EditControlFileTest(unittest.TestCase):
         self.assertIn("Override saved", out)
         self.assertEqual((self.tmp / "app" / "custom.conf").read_text(), "hello=1\n")
 
+    @unittest.skipIf(os.getuid() == 0, "needs a user sudo could have run for")
+    def test_a_control_file_s_editor_runs_as_the_sudo_user(self):
+        ns = argparse.Namespace(workload="app", file="custom.conf",
+                                editor="myother")
+        seen = []
+
+        def editor(argv, **kw):
+            seen.append((argv[0], kw.get("user")))
+            Path(argv[-1]).write_text("hello=1\n")
+            return mock.Mock(returncode=0)
+
+        with mock.patch.dict(os.environ, {"SUDO_UID": str(os.getuid())}), \
+                mock.patch.object(cmd_edit.subprocess, "run", side_effect=editor), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            cmd_edit._edit_control_file(ns, self.manager)
+        self.assertEqual(seen, [("myother", os.getuid())])
+
     def test_editor_failure_rolls_back_seeded_file(self):
         code, out, err = self._run(
             "custom.conf", lambda *a, **k: mock.Mock(returncode=1))
@@ -2001,6 +2019,40 @@ class CmdEditTomlTest(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 cmd_edit.cmd_edit(ns, self.manager)
         self.assertEqual(captured[0][:-1], ["myother", "--wait"])
+
+    @unittest.skipIf(os.getuid() == 0, "needs a user sudo could have run for")
+    def test_the_editor_given_through_sudo_runs_as_the_user(self):
+        # --editor is the user's own choice, honoured only because it runs
+        # as them: as root, it would be a root shell for anyone sudo lets
+        # run workloadctl.
+        ns = argparse.Namespace(workload="app", file=None, yes=False,
+                                editor="myother --wait")
+        seen = []
+
+        def run_side_effect(argv, **kw):
+            if argv[0] == "myother":
+                seen.append(kw.get("user"))
+            return mock.Mock(returncode=0)
+
+        with mock.patch.dict(os.environ, {"SUDO_UID": str(os.getuid())}), \
+                mock.patch.object(cmd_edit.subprocess, "run", side_effect=run_side_effect), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            cmd_edit.cmd_edit(ns, self.manager)
+        self.assertEqual(seen, [os.getuid()])
+
+    def test_a_sudo_user_who_is_no_user_here_gets_no_editor(self):
+        ran = []
+        nobody = max(p.pw_uid for p in pwd.getpwall()) + 1
+        with mock.patch.dict(os.environ, {"SUDO_UID": str(nobody)}):
+            code, out, err = self._run(
+                edited_content="changed\n",
+                extra_run=lambda argv, **kw: ran.append(argv))
+        self.assertEqual(code, 1)
+        self.assertIn("the editor would run as root", err)
+        self.assertEqual([a for a in ran if a[0] == "myeditor"], [])
+        self.assertEqual(self.cfg_path.read_text(), self.orig)
+        self.assertEqual(sorted(p.name for p in (self.tmp / "app").iterdir()),
+                         ["workload.toml"])
 
     def test_malformed_editor_falls_back_to_nano(self):
         # Regression: a malformed $EDITOR (unbalanced quote) must not crash
