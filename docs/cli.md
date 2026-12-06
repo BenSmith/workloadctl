@@ -1241,7 +1241,7 @@ Print the TOML rule that allows or blocks a host, as moathut's `allow` and
 `block` write it into a hut's policy.
 
 ```
-sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path PATH]... [--block [--status N]] [--credential NAME] [--internal]
+sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path PATH]... [--block [--status N]] [--credential NAME] [--internal] [--reason TEXT]
 ```
 
 | Argument | Description |
@@ -1253,6 +1253,7 @@ sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path P
 | `--status N` | With `--block`, what a blocked request is answered (default: `403`) |
 | `--credential NAME` | Key the allow with this `[[network.credential]]` |
 | `--internal` | `HOST` resolves into your network: an `internal` entry too |
+| `--reason TEXT` | The rule's `reason`, on each table added |
 | `--json` | Print `workload`, `section`, `add`, `replaces`, `internal` and `toml` as JSON; with nothing to add, the lists empty and `toml` `""` |
 
 It writes nothing. It prints the `[[network.rule]]` (or
@@ -1261,10 +1262,11 @@ a change to the rules alone at once. The rules are moatery's
 (`rule_writes`), over the policy the TOML renders as it stands: a path whose
 `%2F` reads differently gets the second rule it needs, a keyed allow asked
 for again keeps its credential, and what it prints loads. A table that
-replaces a rule names the rule to delete and keeps its `reason`. An
-`internal` entry is printed with an empty `reason` to fill in. It exits 1
-for a workload with no inspected egress, rules that do not load, or a rule
-moatery refuses.
+replaces a rule names the rule to delete and keeps its `reason`, unless
+`--reason` gives another. An `internal` entry is printed with an empty
+`reason` to fill in: `--reason` is the rule's. It exits 1 for a workload
+with no inspected egress, rules that do not load, a rule moatery refuses,
+or a blank `--reason`.
 
 [↑ top](#workloadctl-command-reference)
 

@@ -51,7 +51,7 @@ def run(func, *, cfg=None, **kw):
 
 def suggest(host, **kw):
     args = dict(host=host, method=[], path=[], block=False, status=None,
-                credential=None, internal=False, json=False)
+                credential=None, internal=False, reason=None, json=False)
     args.update(kw)
     return run(cmd_rule_writes.cmd_suggest, **args)
 
@@ -82,6 +82,40 @@ class SuggestTest(unittest.TestCase):
             {"method": "GET", "host": "api.example.com", "path": "*",
              "action": "block", "status": 404,
              "reason": "the API, read only"}])
+
+    def test_a_reason_given_is_on_the_table_added(self):
+        code, out = suggest("new.example.com", method=["POST"],
+                            reason="the form posts here")
+        self.assertEqual(code, 0)
+        self.assertEqual(tables(out), [
+            {"method": "POST", "host": "new.example.com", "path": "*",
+             "action": "allow", "reason": "the form posts here"}])
+
+    def test_a_reason_given_wins_over_the_replaced_rule_s(self):
+        """The reason asked for is the one the new rule is there for."""
+        code, out = suggest("api.example.com", method=["GET"], block=True,
+                            reason="read through the cache now")
+        self.assertEqual(code, 0)
+        self.assertEqual(tables(out)[0]["reason"],
+                         "read through the cache now")
+
+    def test_a_reason_is_on_every_table_added_and_in_the_json(self):
+        """A path %2F reads differently is two rules; both carry it."""
+        code, out = suggest("new.example.com", path=["/a%2Fb"],
+                            reason="the one file", json=True)
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertGreater(len(payload["add"]), 1, payload)
+        self.assertEqual({t["reason"] for t in payload["add"]},
+                         {"the one file"})
+        self.assertEqual({t["reason"] for t in tables(payload["toml"])},
+                         {"the one file"})
+
+    def test_a_blank_reason_is_refused(self):
+        """validate refuses a reason that is not a sentence."""
+        code, out = suggest("new.example.com", reason="  ")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
 
     def test_an_allow_already_there_adds_nothing(self):
         code, out = suggest("api.example.com", method=["GET"])

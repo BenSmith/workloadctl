@@ -174,6 +174,10 @@ def add_suggest_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--internal", action="store_true",
                         help="the host resolves into your network: an "
                              "[[network.internal]] entry too")
+    parser.add_argument("--reason", metavar="TEXT",
+                        help="the rule's reason, on each table added; a "
+                             "table replacing a rule keeps that rule's if "
+                             "none is given")
     parser.add_argument("--json", action="store_true",
                         help="Print the suggestion as a JSON object")
 
@@ -191,6 +195,10 @@ def cmd_suggest(args, manager):
     if args.block and (args.credential or args.internal):
         cli_log.error("--credential and --internal are an allow's: a block "
                       "sends nothing anywhere")
+        return 1
+    reason = getattr(args, "reason", None)
+    if reason is not None and not reason.strip():
+        cli_log.error("--reason is a sentence: why the rule is there")
         return 1
     before = _document(name, config)
     try:
@@ -225,7 +233,10 @@ def cmd_suggest(args, manager):
     except ValueError as exc:
         cli_log.error(f"the rules would not load: {exc}")
         return 1
-    _print(name, changes(config, before, after), json_mode)
+    found = changes(config, before, after)
+    if reason is not None:
+        found["add"] = [{**table, "reason": reason} for table in found["add"]]
+    _print(name, found, json_mode)
     return 0
 
 
