@@ -56,6 +56,9 @@ def cmd_images(args, manager: WorkloadManager):
         # List images
         unreadable: list = []
         configs = manager.get_all_configs(unreadable=unreadable)
+        if not args.json:
+            for name, why in unreadable:
+                warn(f"{name}: cannot load its workload.toml: {why}")
         images_data: list[dict[str, Any]] = []
 
         for config in configs:
@@ -86,7 +89,10 @@ def cmd_images(args, manager: WorkloadManager):
                             "created": created_unix(info.get("Created"))
                         })
             except PodmanError as e:
-                why = e.stderr.strip()
+                # A disabled workload's user has no session, so podman has no
+                # runtime dir to read the store with: that is the reason.
+                why = ("it is disabled; they can be read once it starts"
+                       if not config.enabled else e.stderr.strip())
                 unreadable.append((config.name, f"cannot read its images: {why}"))
                 if not args.json:
                     warn(f"{config.name}: cannot read its images: {why}")

@@ -11,6 +11,7 @@ exception type. bin/workloadctl is tested only for handing argv to it.
 import io
 import json
 import sys
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -127,6 +128,19 @@ class RunCliExitCodeTest(unittest.TestCase):
         code, err = self._run_with_main(FileNotFoundError("no such file"))
         self.assertEqual(code, 1)
         self.assertIn("Error:", err)
+
+    def test_a_toml_that_does_not_parse_is_named_without_a_traceback(self):
+        try:
+            tomllib.loads("[workload\n")
+        except tomllib.TOMLDecodeError as e:
+            e.add_note("/etc/workloads.d/w/workload.toml")
+            raised = e
+        code, err = self._run_with_main(raised)
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(
+            "Error: /etc/workloads.d/w/workload.toml does not parse: "), err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("workloadctl bug", err)
 
     def test_generic_exception_prints_traceback_and_returns_1(self):
         # Unexpected exceptions (not one of the typed errors above) are a

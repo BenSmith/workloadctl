@@ -285,7 +285,12 @@ class WorkloadConfig:
             raise FileNotFoundError(f"Config not found: {self.path}")
 
         with open(self.path, "rb") as f:
-            self.config = tomllib.load(f)
+            try:
+                self.config = tomllib.load(f)
+            except tomllib.TOMLDecodeError as e:
+                # Which file: tomllib's message names only a line and column.
+                e.add_note(str(self.path))
+                raise
 
         config_name = self.config["workload"]["name"]
 
@@ -832,9 +837,10 @@ class WorkloadManager:
 
     def get_all_configs(self, enabled_only=False,
                         unreadable: list | None = None) -> list[WorkloadConfig]:
-        """Get all workload configs. One that will not load is warned of by
-        name and left out; where `unreadable` is a list, (name, error) is
-        appended to it for each."""
+        """Get all workload configs. One that will not load is left out:
+        where `unreadable` is a list, (name, error) is appended to it for
+        each, for the caller to report; otherwise each is warned of by
+        name."""
         configs = []
         for name, path in iter_workloads():
             try:
@@ -844,10 +850,11 @@ class WorkloadManager:
             except WorkloadMasked:
                 pass  # Intentionally masked; not a warning
             except Exception as e:
-                print(f"Warning: Failed to load {name}'s {path.name}: {e}",
-                      file=sys.stderr)
                 if unreadable is not None:
                     unreadable.append((name, str(e)))
+                else:
+                    print(f"Warning: Failed to load {name}'s {path.name}: {e}",
+                          file=sys.stderr)
         return configs
 
     def user_exists(self, config: WorkloadConfig) -> bool:

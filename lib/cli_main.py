@@ -7,6 +7,7 @@ that emits the JSON failure document a --json caller is owed however the
 command died.
 """
 import sys
+import tomllib
 import traceback
 
 import cli_log
@@ -125,6 +126,12 @@ def _run(argv) -> int:
         return 1
     except FileNotFoundError as e:
         print(f"Error: {e}", file=sys.stderr)
+        return 1
+    except tomllib.TOMLDecodeError as e:
+        # A workload.toml that does not parse is the operator's to fix, not
+        # a bug: WorkloadConfig notes which file it is.
+        where = (getattr(e, "__notes__", None) or ["a TOML file"])[0]
+        print(f"Error: {where} does not parse: {e}", file=sys.stderr)
         return 1
     except Exception:
         # Unexpected: not one of the typed errors above, so it's likely a bug

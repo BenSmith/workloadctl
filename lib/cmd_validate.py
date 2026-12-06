@@ -329,7 +329,7 @@ def validate_single(config: WorkloadConfig, manager: WorkloadManager, json_mode=
             "UID not yet assigned (will be assigned on first enable)")
 
     # Check name uniqueness (workload names must be unique)
-    all_configs = manager.get_all_configs()
+    all_configs = manager.get_all_configs(unreadable=[])
     conflicts = [c for c in all_configs
                  if c.name == config.name and c.path != config.path]
     if conflicts:

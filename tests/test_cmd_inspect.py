@@ -472,17 +472,52 @@ class TestCmdImages(unittest.TestCase):
             unreadable.image_info.side_effect = _no_runtime_dir()
             manager.podman = MagicMock(
                 side_effect=lambda c: unreadable if c.name == 'test-wl' else readable)
-            buf = io.StringIO()
-            with patch.object(cmd_images, 'warn') as warn, patch('sys.stdout', buf):
-                cmd_images.cmd_images(_args(json=True, workload=None,
-                                              subcommand='list'), manager)
-            data = json.loads(buf.getvalue())
-            self.assertEqual({i['workload'] for i in data['images']}, {'test-pod'})
-            # Under --json it is in the object, not a line on stderr.
-            warn.assert_not_called()
-            [row] = data['unreadable']
-            self.assertEqual(row['workload'], 'test-wl')
-            self.assertIn('/run/user/10004', row['error'])
+            for enabled, error in ((True, '/run/user/10004'),
+                                   (False, 'cannot read its images: it is disabled; '
+                                           'they can be read once it starts')):
+                with self.subTest(enabled=enabled):
+                    buf = io.StringIO()
+                    with patch.object(cmd_images, 'warn') as warn, \
+                            patch('sys.stdout', buf), \
+                            patch('workloadctl_core.workload_is_enabled',
+                                  return_value=enabled):
+                        cmd_images.cmd_images(_args(json=True, workload=None,
+                                                    subcommand='list'), manager)
+                    data = json.loads(buf.getvalue())
+                    self.assertEqual({i['workload'] for i in data['images']},
+                                     {'test-pod'})
+                    # Under --json it is in the object, not a line on stderr.
+                    warn.assert_not_called()
+                    [row] = data['unreadable']
+                    self.assertEqual(row['workload'], 'test-wl')
+                    self.assertIn(error, row['error'])
+
+    def test_images_names_a_workload_that_will_not_load_once(self):
+        """Under --json in its object alone; as text, one warning."""
+        with _MultiWorkloadDir({'test-wl': MINIMAL_TOML, 'broken': 'x = [\n'}):
+            from workloadctl_core import WorkloadManager
+            manager = WorkloadManager()
+            manager.user_exists = MagicMock(return_value=True)
+            podman = MagicMock()
+            podman.image_info.return_value = {'Size': 1, 'Created': None}
+            manager.podman = MagicMock(return_value=podman)
+            for as_json in (True, False):
+                with self.subTest(json=as_json):
+                    out, err = io.StringIO(), io.StringIO()
+                    with patch.object(cmd_images, 'warn') as warn, \
+                            patch('sys.stdout', out), patch('sys.stderr', err):
+                        cmd_images.cmd_images(_args(json=as_json, workload=None,
+                                                    subcommand='list'), manager)
+                    self.assertEqual(err.getvalue(), '')
+                    if as_json:
+                        warn.assert_not_called()
+                        self.assertEqual([r['workload'] for r in
+                                          json.loads(out.getvalue())['unreadable']],
+                                         ['broken'])
+                    else:
+                        [call] = warn.call_args_list
+                        self.assertIn('broken: cannot load its workload.toml',
+                                      call.args[0])
 
     def test_images_human_no_images_found(self):
         with _MultiWorkloadDir({}):

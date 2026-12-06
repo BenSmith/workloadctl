@@ -170,6 +170,23 @@ class ValidateSingleCredentialsTest(unittest.TestCase):
         manager.get_all_configs.return_value = []
         return cmd_validate.validate_single(config, manager, json_mode=True)
 
+    def test_another_workload_s_broken_toml_is_not_this_one_s_to_report(self):
+        (self.tmp / "other").mkdir()
+        (self.tmp / "other" / "workload.toml").write_text("x = [\n")
+        (self.tmp / "clitest-one").mkdir()
+        (self.tmp / "clitest-one" / "workload.toml").write_text(
+            '[workload]\nname = "clitest-one"\n\n[container]\nimage = "x:latest"\n')
+        manager = mock.Mock(spec=WorkloadManager)
+        manager.user_exists.return_value = False
+        manager.get_all_configs.side_effect = WorkloadManager().get_all_configs
+        err = io.StringIO()
+        with redirect_stderr(err):
+            result = cmd_validate.validate_single(
+                WorkloadConfig("clitest-one"), manager, json_mode=True)
+        self.assertNotIn("other", err.getvalue())
+        [unique] = [c for c in result["checks"] if c["check"] == "name_uniqueness"]
+        self.assertTrue(unique["passed"])
+
     def test_no_secret_refs_ok(self):
         result = self._validate(
             "clitest-nosecret",

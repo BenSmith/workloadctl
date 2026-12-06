@@ -10,6 +10,7 @@ functions with no filesystem involvement.
 import io
 import shutil
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -695,9 +696,20 @@ class WorkloadManagerTest(WorkloadConfigTestBase):
             configs = mgr.get_all_configs(unreadable=unreadable)
         names = [c.name for c in configs]
         self.assertEqual(names, ["good"])
+        # Given to the caller to report, so not warned of as well.
+        self.assertEqual(buf.getvalue(), "")
+        self.assertEqual([n for n, _ in unreadable], ["broken"])
+        with redirect_stderr(buf):
+            mgr.get_all_configs()
         self.assertIn("Warning: Failed to load broken's workload.toml", buf.getvalue())
         self.assertNotIn("masked", buf.getvalue())
-        self.assertEqual([n for n, _ in unreadable], ["broken"])
+
+    def test_a_toml_that_does_not_parse_is_noted_with_its_path(self):
+        self._write("broken", "not = [valid toml")
+        with self.assertRaises(tomllib.TOMLDecodeError) as caught:
+            core.WorkloadConfig("broken")
+        self.assertEqual(caught.exception.__notes__,
+                         [str(self.etc / "broken" / "workload.toml")])
 
     def test_get_all_configs_enabled_only(self):
         self._write("en", '[workload]\nname = "en"\n\n[container]\nimage = "x"\n')
