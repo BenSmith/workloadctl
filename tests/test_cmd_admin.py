@@ -1160,6 +1160,15 @@ class EditRestoreTest(unittest.TestCase):
         self.assertIn("Backup restored", out)
         self.assertEqual(self.config.read_text(), self.ORIGINAL)
 
+    def test_a_restored_config_keeps_its_time(self):
+        """The units are judged current by the config's mtime: restored,
+        it must not read as edited since they were made."""
+        os.utime(self.config, (1_000_000_000, 1_000_000_000))
+        code, out = self._run('[workload]\nname = "app"\nbroken\n')
+        self.assertEqual(code, 1)
+        self.assertIn("Backup restored", out)
+        self.assertEqual(self.config.stat().st_mtime, 1_000_000_000)
+
     def test_declining_the_restore_keeps_the_edit(self):
         code, out = self._run("[workload]\nbroken\n", answer="n")
         self.assertEqual(code, 1)

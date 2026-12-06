@@ -277,6 +277,16 @@ def _edit_control_file(args, manager: WorkloadManager):
     _print_control_file_next_steps(config, rel)
 
 
+def _restore(config_path, original, stat):
+    """The config as it was before the edit, its mtime too: the units are
+    judged current against it, so a restored config must not read as
+    edited since they were made."""
+    # Atomic: an interrupted restore must not leave a half-written config,
+    # which would destroy the very file this is rescuing.
+    replace_file_atomically(config_path, original)
+    os.utime(config_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
 def cmd_edit(args, manager: WorkloadManager):
     """Edit config and apply changes"""
     require_root()
@@ -296,6 +306,7 @@ def cmd_edit(args, manager: WorkloadManager):
     # ever be copied back byte by byte. The name is dotted so it stays out of
     # the way of anything walking the workload directory.
     original = config_path.read_text()
+    original_stat = config_path.stat()
     backup_fd, backup_str = tempfile.mkstemp(
         dir=config_path.parent, prefix=f".workload-{args.workload}-", suffix=".toml")
     os.close(backup_fd)
@@ -346,9 +357,7 @@ def cmd_edit(args, manager: WorkloadManager):
         if validation["failed"]:
             print()
             if _ask_yes_no("Validation failed. Restore backup? [y/N] "):
-                # Atomic: an interrupted restore must not leave a half-written
-                # config, which would destroy the very file this is rescuing.
-                replace_file_atomically(config_path, original)
+                _restore(config_path, original, original_stat)
                 print("Backup restored")
             else:
                 print("Config saved with errors - fix before enabling")
@@ -357,7 +366,7 @@ def cmd_edit(args, manager: WorkloadManager):
     except Exception as e:
         print(f"Error loading config: {e}", file=sys.stderr)
         if _ask_yes_no("Restore backup? [y/N] "):
-            replace_file_atomically(config_path, original)
+            _restore(config_path, original, original_stat)
             print("Backup restored")
         backup_path.unlink()
         sys.exit(1)
