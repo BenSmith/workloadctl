@@ -67,7 +67,8 @@ PUBLISHED = {
         "REQUEST_FILTERS_DIGEST_KEY", "load_request_filters"},
     "moatery.rule_draft": {"LITERAL", "Wording", "draft", "groups",
                            "replay", "said", "written"},
-    "moatery.rule_writes": {"RuleRefused", "allow", "block", "host_name"},
+    "moatery.rule_writes": {"RuleRefused", "allow", "block", "host_name",
+                            "splice"},
     "moatery.sd_listen": {"NotSocketActivated",
                           "inherited_listening_sockets"},
 }

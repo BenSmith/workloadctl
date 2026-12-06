@@ -1,7 +1,8 @@
 """
 cmd_rule_writes — `suggest` and `rules`: the [[network.rule]] tables an
-allow, a block, or an edited draft of the egress record would add, as
-moathut's `allow`, `block` and `rules` write them into a hut's policy.
+allow, a block, a splice, or an edited draft of the egress record would
+add, as moathut's `allow`, `block`, `splice` and `rules` write them into
+a hut's policy.
 
 Both print TOML and write nothing: the TOML is the operator's, comments
 and all, and `edit` is how it changes (a change to the rules alone is
@@ -10,7 +11,9 @@ rule_draft), over the document the TOML renders as it stands, so a
 suggestion is the rules moathut would write, and it loads.
 
 A table that replaces a rule says which, and carries that rule's
-`reason`, which the document does not hold.
+`reason`, which the document does not hold. A splice added with no
+reason is printed with an empty one to fill in, since validate refuses
+a splice without.
 """
 
 import argparse
@@ -29,7 +32,7 @@ from moatery.inspect_document import host_matches, parse_rule, rule_host
 from moatery.inspect_policy import policy_from_document
 from moatery.rule_draft import (Wording, draft, groups, replay, said,
                                 written)
-from moatery.rule_writes import RuleRefused, allow, block, host_name
+from moatery.rule_writes import RuleRefused, allow, block, host_name, splice
 
 
 def wording(name: str) -> Wording:
@@ -113,6 +116,8 @@ def toml_text(name: str, found: dict) -> str:
         lines += [f"{k} = {_value(table[k])}"
                   for k in ("method", "host", "path", "action", "status",
                             "credential", "reason") if k in table]
+        if table.get("action") == "splice" and "reason" not in table:
+            lines.append('reason = ""  # required: why it is not inspected')
     for host in found["internal"]:
         lines += ["", f"[[{section}.internal]]", f"host = {_value(host)}",
                   'reason = ""  # required: why it is in your network']
@@ -152,11 +157,12 @@ def _print(name: str, found: dict, json_mode: bool, replayed=None) -> None:
 # ---------------------------------------------------------------------------
 
 def add_suggest_arguments(parser: argparse.ArgumentParser) -> None:
-    """moathut's `allow` and `block` flags, with --block for the action."""
+    """moathut's `allow`, `block` and `splice` flags, with --block and
+    --splice for the action."""
     parser.add_argument("workload", help="Workload name")
     parser.add_argument("host", metavar="HOST",
-                        help="The host: a name, or for --block a *.SUFFIX "
-                             "pattern")
+                        help="The host: a name, or for --block or --splice "
+                             "a *.SUFFIX pattern")
     parser.add_argument("--method", action="append", default=[],
                         help="a method; repeatable. Every method if none")
     parser.add_argument("--path", action="append", default=[],
@@ -166,6 +172,9 @@ def add_suggest_arguments(parser: argparse.ArgumentParser) -> None:
                              "path if none")
     parser.add_argument("--block", action="store_true",
                         help="block it, rather than allow it")
+    parser.add_argument("--splice", action="store_true",
+                        help="splice it, rather than allow it: every method "
+                             "and path, relayed undecrypted; needs --reason")
     parser.add_argument("--status", type=int,
                         help="with --block, what a blocked request is "
                              "answered: 403 if not given")
@@ -183,7 +192,8 @@ def add_suggest_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def cmd_suggest(args, manager):
-    """The TOML that allows or blocks a host, as moathut would write it."""
+    """The TOML that allows, blocks or splices a host, as moathut would
+    write it."""
     json_mode = bool(args.json)
     name = str(args.workload)
     config = load_config_or_exit(name, json_mode=json_mode)
@@ -200,6 +210,21 @@ def cmd_suggest(args, manager):
     if reason is not None and not reason.strip():
         cli_log.error("--reason is a sentence: why the rule is there")
         return 1
+    spliced = getattr(args, "splice", False)
+    if spliced:
+        if args.block:
+            cli_log.error("--block or --splice: a rule has one action")
+            return 1
+        if args.method or args.path or args.credential:
+            cli_log.error("a splice is of every method and path, and "
+                          "nothing is decrypted to key: no --method, "
+                          "--path or --credential")
+            return 1
+        if reason is None:
+            cli_log.error("a splice needs --reason: it exempts the names "
+                          "it covers from inspection, and validate refuses "
+                          "one without")
+            return 1
     before = _document(name, config)
     try:
         policy = policy_from_document(before)
@@ -209,7 +234,10 @@ def cmd_suggest(args, manager):
         return 1
     edit = f"workloadctl edit {name}"
     try:
-        if args.block:
+        if spliced:
+            after = splice(before, policy, args.host, args.internal,
+                           edit_policy=edit)
+        elif args.block:
             after = block(before, policy, args.host, args.method, args.path,
                           args.status)
         else:

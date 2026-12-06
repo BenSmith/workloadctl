@@ -51,7 +51,8 @@ def run(func, *, cfg=None, **kw):
 
 def suggest(host, **kw):
     args = dict(host=host, method=[], path=[], block=False, status=None,
-                credential=None, internal=False, reason=None, json=False)
+                credential=None, internal=False, reason=None, splice=False,
+                json=False)
     args.update(kw)
     return run(cmd_rule_writes.cmd_suggest, **args)
 
@@ -110,6 +111,57 @@ class SuggestTest(unittest.TestCase):
                          {"the one file"})
         self.assertEqual({t["reason"] for t in tables(payload["toml"])},
                          {"the one file"})
+
+    def test_a_splice_is_one_table_of_every_method_and_path(self):
+        code, out = suggest("*.Cdn.example", splice=True,
+                            reason="pins its own certificate")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(tables(out), [
+            {"method": "*", "host": "*.cdn.example", "path": "*",
+             "action": "splice", "reason": "pins its own certificate"}])
+
+    def test_a_splice_replaces_its_host_s_whole_host_rule(self):
+        code, out = suggest("keyed.example.com", splice=True,
+                            reason="its client pins", json=True)
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out)
+        self.assertEqual([t["action"] for t in payload["replaces"]],
+                         ["allow"])
+        self.assertEqual(payload["add"][0]["action"], "splice")
+
+    def test_a_splice_with_internal_lists_the_host(self):
+        code, out = suggest("nas.lan", splice=True, internal=True,
+                            reason="a NAS with its own certificate")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(tables(out)[0]["action"], "splice")
+        self.assertIn("[[vm.network.internal]]", out)
+        self.assertIn('host = "nas.lan"', out)
+
+    def test_a_splice_over_rules_it_would_leave_unread_names_them(self):
+        """Its whole-host rule aside, api.example.com's GET allow could
+        never run beside a splice: the person deletes it first."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = suggest("*.example.com", splice=True,
+                                reason="no inspection")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("GET api.example.com *", err.getvalue())
+        self.assertIn("keyed.example.com", err.getvalue())
+        self.assertIn("workloadctl edit app", err.getvalue())
+
+    def test_a_splice_takes_no_method_path_credential_or_block(self):
+        for kw in ({"method": ["GET"]}, {"path": ["/a"]},
+                   {"credential": "token"}, {"block": True},
+                   {"status": 404}):
+            with self.subTest(**kw):
+                code, out = suggest("new.example.com", splice=True,
+                                    reason="r", **kw)
+                self.assertEqual((code, out), (1, ""))
+
+    def test_a_splice_needs_a_reason(self):
+        """validate refuses a splice without one."""
+        code, out = suggest("new.example.com", splice=True)
+        self.assertEqual((code, out), (1, ""))
 
     def test_a_blank_reason_is_refused(self):
         """validate refuses a reason that is not a sentence."""
@@ -201,6 +253,23 @@ class RulesDraftTest(unittest.TestCase):
         self.assertEqual(added[0]["method"], "POST")
         self.assertEqual(added[0]["action"], "allow")
         self.assertIn("allowed", out.split("# Add to")[0])
+
+    def test_a_new_splice_comes_with_a_reason_to_fill_in(self):
+        """validate refuses a splice without a reason, and the draft has
+        nowhere to write one: the table says it is wanted, empty, so the
+        TOML it is pasted into is refused until it is given."""
+        def splice_other(text):
+            return re.sub(r"^\S+(\s+)GET(\s+)other\.example\.com(\s+)/(\s)",
+                          r"splice\1-\2other.example.com\3-\4", text,
+                          count=1, flags=re.M)
+
+        code, out, draft = self._rules(splice_other)
+        self.assertEqual(code, 0, out)
+        toml = out[out.index("# Add to"):]
+        self.assertEqual(tables(toml), [
+            {"method": "*", "host": "other.example.com", "path": "*",
+             "action": "splice", "reason": ""}])
+        self.assertIn('reason = ""  # required', toml)
 
     def test_a_draft_left_as_it_was_adds_nothing(self):
         code, out, _ = self._rules(lambda text: text)

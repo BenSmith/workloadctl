@@ -1237,20 +1237,21 @@ cannot read, or a host or request that cannot be one request head.
 
 ### `suggest`
 
-Print the TOML rule that allows or blocks a host, as moathut's `allow` and
-`block` write it into a hut's policy.
+Print the TOML rule that allows, blocks or splices a host, as moathut's
+`allow`, `block` and `splice` write it into a hut's policy.
 
 ```
-sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path PATH]... [--block [--status N]] [--credential NAME] [--internal] [--reason TEXT]
+sudo workloadctl suggest [--json] <workload> HOST [--method METHOD]... [--path PATH]... [--block [--status N] | --splice] [--credential NAME] [--internal] [--reason TEXT]
 ```
 
 | Argument | Description |
 |---|---|
-| `HOST` | A name; with `--block`, a `*.SUFFIX` pattern too |
+| `HOST` | A name; with `--block` or `--splice`, a `*.SUFFIX` pattern too |
 | `--method METHOD` | A method; repeatable. Every method if none |
 | `--path PATH` | A path, or a prefix ending `/*`, which matches it and everything under it; repeatable. Every path if none |
 | `--block` | Block it, rather than allow it |
 | `--status N` | With `--block`, what a blocked request is answered (default: `403`) |
+| `--splice` | Splice it, rather than allow it: every method and path, its connections relayed undecrypted. Takes no `--method`, `--path` or `--credential`, and needs `--reason` |
 | `--credential NAME` | Key the allow with this `[[network.credential]]` |
 | `--internal` | `HOST` resolves into your network: an `internal` entry too |
 | `--reason TEXT` | The rule's `reason`, on each table added |
@@ -1264,9 +1265,11 @@ a change to the rules alone at once. The rules are moatery's
 for again keeps its credential, and what it prints loads. A table that
 replaces a rule names the rule to delete and keeps its `reason`, unless
 `--reason` gives another. An `internal` entry is printed with an empty
-`reason` to fill in: `--reason` is the rule's. It exits 1 for a workload
-with no inspected egress, rules that do not load, a rule moatery refuses,
-or a blank `--reason`.
+`reason` to fill in: `--reason` is the rule's. A splice is refused while
+any rule but a block of a whole name sits at or inside its host: each is
+named, to delete with `edit` first. It exits 1 for a workload with no
+inspected egress, rules that do not load, a rule moatery refuses, or a
+blank `--reason`.
 
 [↑ top](#workloadctl-command-reference)
 
@@ -1290,9 +1293,10 @@ The record's requests, grouped by method, host and path, open in the editor
 the rules decide and the rule that decided it. Change a line's action, or
 widen its host to `*.SUFFIX` or its path to `PREFIX/*`, and save. `rules`
 then prints how the edited rules would decide the recorded requests
-differently, and the tables to add with `edit`, as `suggest` prints them. A
-line it refuses is named, and you are asked whether to edit the draft again.
-It writes nothing.
+differently, and the tables to add with `edit`, as `suggest` prints them; a
+new splice comes with an empty `reason` to fill in, which validate requires.
+A line it refuses is named, and you are asked whether to edit the draft
+again. It writes nothing.
 
 [↑ top](#workloadctl-command-reference)
 

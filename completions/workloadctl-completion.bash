@@ -164,7 +164,7 @@ _workload_ctl_completion() {
             ;;
         suggest)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--json --method --path --block --status --credential --internal --reason" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--json --method --path --block --splice --status --credential --internal --reason" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "$workloads" -- "$cur") )
             fi
