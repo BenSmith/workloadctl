@@ -157,6 +157,20 @@ def _disable_plan(config: WorkloadConfig, manager: WorkloadManager, purge: bool)
     return lines
 
 
+# systemctl's exit status for a unit that is not loaded: an already
+# disabled workload's, with nothing to stop.
+_UNIT_NOT_LOADED = 5
+
+
+def _stop_unit(unit: str) -> None:
+    """Stop UNIT, passing on what systemctl says unless the unit is not
+    loaded, which leaves nothing to stop."""
+    done = subprocess.run(["systemctl", "stop", unit], check=False,
+                          capture_output=True, text=True)
+    if done.returncode not in (0, _UNIT_NOT_LOADED):
+        print(done.stderr, end="", file=sys.stderr)
+
+
 def cmd_disable(args, manager: WorkloadManager):
     """Disable and stop a workload"""
     require_root()
@@ -196,8 +210,7 @@ def cmd_disable(args, manager: WorkloadManager):
             failures.append(f"{label}: {e}")
 
     info(f"  Stopping {config.service_name}...")
-    attempt(f"stop {config.service_name}",
-            lambda: subprocess.run(["systemctl", "stop", config.service_name], check=False))
+    attempt(f"stop {config.service_name}", lambda: _stop_unit(config.service_name))
     # And its failed state, as for the helpers below: systemd keeps a unit's
     # `failed` after its fragment is removed (LoadState=not-found,
     # ActiveState=failed), so a workload whose service had failed read

@@ -6,9 +6,12 @@ calls to delete a workload's decrypted .secrets and .env from /run so they don't
 linger root-readable until the next reboot.
 """
 
+import io
 import os
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -435,6 +438,23 @@ class TestDisableRemovesRunFiles(unittest.TestCase):
         # After its stop, so a failure in stopping is reset too.
         self.assertLess(argvs.index(["systemctl", "stop", "workload-pp.service"]),
                         argvs.index(["systemctl", "reset-failed", "workload-pp.service"]))
+
+    def test_stopping_a_unit_that_is_not_loaded_says_nothing(self):
+        """An already disabled workload's unit is not loaded: nothing to
+        stop, so systemctl's complaint is not passed on; any other is."""
+        for code, said, shown in (
+                (5, "Failed to stop workload-pp.service: Unit "
+                    "workload-pp.service not loaded.\n", ""),
+                (1, "Job for workload-pp.service failed.\n",
+                 "Job for workload-pp.service failed.\n")):
+            with self.subTest(code=code):
+                done = subprocess.CompletedProcess([], code, "", said)
+                err = io.StringIO()
+                with patch.object(cmd_disable.subprocess, 'run',
+                                  MagicMock(return_value=done)), \
+                        redirect_stderr(err):
+                    cmd_disable._stop_unit("workload-pp.service")
+                self.assertEqual(err.getvalue(), shown)
 
     def test_run_file_removal_tolerates_absent_user(self):
         # Regression: a second disable (or any disable after the user is already
