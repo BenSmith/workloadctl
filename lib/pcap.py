@@ -92,7 +92,7 @@ QEMU_MAXLEN_UNLIMITED = 65536
 # So the rule counts what the kernel matched, and teardown compares that against
 # the packets actually in the file. That comparison is the only signal there is.
 LOSS_NOTE = ("nflog can drop under load and does not report it; the rule "
-             "counters are summed and compared against the file on stop")
+             "counters are summed and compared against the file on stop.")
 
 # What the host vantage means for an INSPECTED workload, on either substrate.
 # The capture chain renders at `filter output priority filter - 10` and the
@@ -617,8 +617,13 @@ def systemd_run_argv(name: str, helper_args: list[str], *,
     The helper ends the capture at its duration itself, so the unit ends as a
     success. RuntimeMaxSec is set past it by PCAP_STOP_GRACE, the time the
     helper's teardown may take, as the backstop for a helper that hangs.
+
+    The description is what systemd's "Started" line says, which the
+    follow of the unit's journal shows; without one it would be the whole
+    command line, the helper's JSON argument and all.
     """
     argv = ["systemd-run", "--collect", f"--unit={pcap_unit_name(name)}",
+            f"--description=packet capture of {name}",
             "--property=Type=exec",
             f"--property=ExecStopPost={PCAP_HELPER} cleanup {name}"]
     if duration:

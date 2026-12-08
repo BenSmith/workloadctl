@@ -659,6 +659,16 @@ class TestOwnership(unittest.TestCase):
         argv = systemd_run_argv("fj", ["run", "fj", "{}"], duration=300)
         self.assertIn("--collect", argv)
 
+    def test_the_unit_is_described_not_named_by_its_command_line(self):
+        """systemd's "Started" line, which the follow shows, says the
+        description, else the helper's whole JSON argument."""
+        argv = systemd_run_argv("fj", ["run", "fj", '{"workload": "fj"}'],
+                                duration=300)
+        self.assertIn("--description=packet capture of fj", argv)
+        # systemd-run's own option, not the helper's.
+        self.assertLess(argv.index("--description=packet capture of fj"),
+                        argv.index("run"))
+
     def test_teardown_is_an_execstoppost_not_only_a_finally(self):
         """A finally covers an ordinary exit and nothing else — not kill -9,
         not an OOM kill, not RuntimeMaxSec landing between two statements."""
