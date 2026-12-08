@@ -83,14 +83,18 @@ MOATERY_LIBEXEC = (Path(MOATERY_CHECKOUT) / "libexec" if MOATERY_CHECKOUT
 # without moving its roots would find the host's own workloads' sockets,
 # policies and env files orphaned, and as root remove them. So the suite
 # moves them all to where nothing is, once, before any test; a test that
-# needs them patches its own over this.
-import cmd_cleanup  # noqa: E402
-
+# needs them patches its own over this. Without moatery cleanup does not
+# import, and no test can run it; the rest of the suite still loads.
 NOWHERE = Path("/nonexistent/workloadctl-tests")
-cmd_cleanup.RUNTIME_ROOT = NOWHERE / "run"
-cmd_cleanup.POLICY_ROOT = NOWHERE / "policy"
-cmd_cleanup.UNIT_DIR = NOWHERE / "units"
-cmd_cleanup.workload_env_dir = lambda: NOWHERE / "env"
+try:
+    import cmd_cleanup
+except ImportError:
+    pass
+else:
+    cmd_cleanup.RUNTIME_ROOT = NOWHERE / "run"
+    cmd_cleanup.POLICY_ROOT = NOWHERE / "policy"
+    cmd_cleanup.UNIT_DIR = NOWHERE / "units"
+    cmd_cleanup.workload_env_dir = lambda: NOWHERE / "env"
 
 
 def load_script(relpath, name=None):
