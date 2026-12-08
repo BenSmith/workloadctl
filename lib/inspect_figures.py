@@ -248,8 +248,9 @@ FIGURES = (
            "requests",
            path=("record_failures",)),
     Figure("bumped", EVIDENCE, "workload_vm_inspect_bumped_total", "counter",
-           "connections bumped",
-           "Connections whose TLS was terminated and re-originated",
+           "refusals delivered inside TLS",
+           "TLS handshakes completed only to deliver a refusal as an HTTP "
+           "response; each refusal is counted under its drop reason too",
            path=("bumped",)),
     Figure("ech_seen", EVIDENCE, "workload_vm_inspect_ech_seen_total",
            "counter", "ClientHellos offering ECH",
