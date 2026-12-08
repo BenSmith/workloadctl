@@ -1078,12 +1078,19 @@ class TestCollectAll(unittest.TestCase):
 
 
 class TestWriteMetrics(unittest.TestCase):
-    """The atomic textfile writer that replaced the HTTP serving layer."""
+    """The atomic textfile writer that replaced the HTTP serving layer.
+
+    collect_inspect is patched for every test here: unpatched it reads the
+    live host's filtered workloads, whose lines a host running one adds to
+    the file."""
 
     def setUp(self):
         from unittest import mock
         self.mock = mock
         self.mod = exporter_textfile
+        inspect = mock.patch.object(self.mod, "collect_inspect", return_value=[])
+        inspect.start()
+        self.addCleanup(inspect.stop)
 
     def test_writes_expected_contents_and_creates_parent(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1097,11 +1104,26 @@ class TestWriteMetrics(unittest.TestCase):
         """The file holds exactly what format_metrics() renders — the writer
         swapped the transport (was HTTP), not the metrics."""
         sample = [("app", {"active": 1}, {}, {})]
-        with tempfile.TemporaryDirectory() as d:
+        # One clock for both: the body says when it was generated, to the
+        # second, and the two renders could straddle one.
+        frozen = time.gmtime(0)
+        with tempfile.TemporaryDirectory() as d, \
+                self.mock.patch.object(exporter_render.time, "gmtime", return_value=frozen):
             out = Path(d) / "workloads.prom"
             with self.mock.patch.object(self.mod, "collect_all", return_value=sample):
                 self.mod.write_metrics(out)
             self.assertEqual(out.read_text(), exporter_render.format_metrics(sample))
+
+    def test_the_inspected_workloads_reach_the_body(self):
+        """What collect_inspect gives is rendered with the rest."""
+        inspected = [("egress", {})]
+        with tempfile.TemporaryDirectory() as d, \
+                self.mock.patch.object(self.mod, "collect_all", return_value=[]), \
+                self.mock.patch.object(self.mod, "collect_inspect", return_value=inspected), \
+                self.mock.patch.object(self.mod, "format_metrics",
+                                       return_value="body\n") as render:
+            self.mod.write_metrics(Path(d) / "workloads.prom")
+        render.assert_called_once_with([], inspected)
 
     def test_write_is_atomic_no_tmp_left(self):
         with tempfile.TemporaryDirectory() as d:
