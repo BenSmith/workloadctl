@@ -18,9 +18,9 @@ Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 
 BuildArch:      noarch
 
-# %{_unitdir} (used in %install and %files for the exporter unit + slice) is
+# %%{_unitdir} (used in %%install and %%files for the exporter unit + slice) is
 # defined by systemd-rpm-macros. Without it rpmbuild emits the literal
-# "%{_unitdir}/..." and fails with: File must begin with "/".
+# "%%{_unitdir}/..." and fails with: File must begin with "/".
 BuildRequires:  systemd-rpm-macros
 # %%check runs the CLI from the buildroot, which imports moatery.
 BuildRequires:  python3 >= 3.14
