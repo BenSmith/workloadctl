@@ -78,6 +78,20 @@ if MOATERY_CHECKOUT and MOATERY_CHECKOUT not in sys.path:
 MOATERY_LIBEXEC = (Path(MOATERY_CHECKOUT) / "libexec" if MOATERY_CHECKOUT
                    else Path("/usr/libexec/moatery"))
 
+# cleanup removes what it finds in /run that no configured workload claims,
+# and a test's workloads are never the host's: a test that runs cleanup
+# without moving its roots would find the host's own workloads' sockets,
+# policies and env files orphaned, and as root remove them. So the suite
+# moves them all to where nothing is, once, before any test; a test that
+# needs them patches its own over this.
+import cmd_cleanup  # noqa: E402
+
+NOWHERE = Path("/nonexistent/workloadctl-tests")
+cmd_cleanup.RUNTIME_ROOT = NOWHERE / "run"
+cmd_cleanup.POLICY_ROOT = NOWHERE / "policy"
+cmd_cleanup.UNIT_DIR = NOWHERE / "units"
+cmd_cleanup.workload_env_dir = lambda: NOWHERE / "env"
+
 
 def load_script(relpath, name=None):
     """Import an extension-less entrypoint, e.g. ``generators/workload-generate``.

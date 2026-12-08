@@ -136,3 +136,18 @@ class TestCleanupRuntime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheSuiteNeverSweepsTheHost(unittest.TestCase):
+    """A test that runs cleanup without moving its roots finds nothing:
+    the host's own /run is never read, so never removed from, whoever
+    runs the suite."""
+
+    def test_every_root_cleanup_reads_points_nowhere(self):
+        roots = [cmd_cleanup.RUNTIME_ROOT, cmd_cleanup.POLICY_ROOT,
+                 cmd_cleanup.UNIT_DIR, cmd_cleanup.workload_env_dir()]
+        for root in roots:
+            with self.subTest(root=root):
+                self.assertFalse(str(root).startswith("/run"), root)
+                self.assertFalse(root.exists(), root)
+        self.assertEqual(cmd_cleanup._orphan_runtime(set()), [])
