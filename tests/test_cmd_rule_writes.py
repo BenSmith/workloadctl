@@ -1,4 +1,4 @@
-"""`suggest` and `rules`: the TOML an allow, a block or an edited draft
+"""`suggest` and `review`: the TOML an allow, a block or an edited draft
 would add, through moatery's rule_writes and rule_draft; nothing written."""
 
 import argparse
@@ -224,7 +224,7 @@ RECORD = [
 
 class RulesDraftTest(unittest.TestCase):
 
-    def _rules(self, edit, host=None, records=RECORD):
+    def _review(self, edit, host=None, records=RECORD):
         seen = {}
 
         def editor(content, argv, **kw):
@@ -236,7 +236,7 @@ class RulesDraftTest(unittest.TestCase):
                 mock.patch.object(cmd_rule_writes, "edit_copy", editor), \
                 mock.patch.object(cmd_rule_writes, "_ask_again",
                                   return_value=False):
-            code, out = run(cmd_rules_func(), host=host, since=None)
+            code, out = run(cmd_review_func(), host=host, since=None)
         return code, out, seen.get("draft")
 
     def test_a_line_changed_in_the_draft_is_printed_as_toml(self):
@@ -244,7 +244,7 @@ class RulesDraftTest(unittest.TestCase):
             return re.sub(r"^block(\s+POST)", r"allow\1", text, count=1,
                           flags=re.M)
 
-        code, out, draft = self._rules(allow_post)
+        code, out, draft = self._review(allow_post)
         self.assertEqual(code, 0, out)
         self.assertIn("# Add to", out, draft)
         self.assertIn("api.example.com", draft)
@@ -263,7 +263,7 @@ class RulesDraftTest(unittest.TestCase):
                           r"splice\1-\2other.example.com\3-\4", text,
                           count=1, flags=re.M)
 
-        code, out, draft = self._rules(splice_other)
+        code, out, draft = self._review(splice_other)
         self.assertEqual(code, 0, out)
         toml = out[out.index("# Add to"):]
         self.assertEqual(tables(toml), [
@@ -272,7 +272,7 @@ class RulesDraftTest(unittest.TestCase):
         self.assertIn('reason = ""  # required', toml)
 
     def test_a_draft_left_as_it_was_adds_nothing(self):
-        code, out, _ = self._rules(lambda text: text)
+        code, out, _ = self._review(lambda text: text)
         self.assertEqual(code, 0)
         self.assertIn("nothing to add", out)
 
@@ -290,24 +290,24 @@ class RulesDraftTest(unittest.TestCase):
                 mock.patch.object(edit_as_user.subprocess, "run", editor), \
                 mock.patch.object(cmd_rule_writes, "_ask_again",
                                   return_value=False):
-            code, out = run(cmd_rules_func(), host=None, since=None,
+            code, out = run(cmd_review_func(), host=None, since=None,
                             editor="myother")
         self.assertEqual(code, 0, out)
         self.assertEqual(seen, [("myother", os.getuid())])
 
     def test_an_empty_record_opens_no_editor(self):
-        code, out, draft = self._rules(lambda text: text, records=[])
+        code, out, draft = self._review(lambda text: text, records=[])
         self.assertEqual(code, 0)
         self.assertIsNone(draft)
         self.assertIn("holds no request", out)
 
     def test_a_line_refused_is_named(self):
-        code, out, _ = self._rules(lambda text: text + "nonsense\n")
+        code, out, _ = self._review(lambda text: text + "nonsense\n")
         self.assertEqual(code, 1)
 
 
-def cmd_rules_func():
-    return cmd_rule_writes.cmd_rules
+def cmd_review_func():
+    return cmd_rule_writes.cmd_review
 
 
 if __name__ == "__main__":

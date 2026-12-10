@@ -43,8 +43,8 @@ user.
 | [`recreate`](#recreate) | Regenerate a workload's units and restart it on them, applying TOML edits |
 | [`restart`](#restart) | Restart a workload on its existing units, without applying TOML edits |
 | [`restore`](#restore) | Restore a workload from a `backup` archive |
+| [`review`](#review) | Draft egress rules from a workload's record, in an editor, and print their TOML |
 | [`rollback`](#rollback) | Go back to the previous container image or VM disk generation |
-| [`rules`](#rules) | Draft egress rules from a workload's record, in an editor, and print their TOML |
 | [`secret`](#secrets) | Manage sealed credentials: `create`, `list`, `show`, `rotate`, `delete`, `export`, `import` |
 | [`shell`](#shell) | Open a shell in a container, or in a VM over SSH or its serial console |
 | [`start`](#start) | Start a workload without changing whether it starts at boot |
@@ -1189,9 +1189,9 @@ deployment](manual/09-operating.md#state-from-another-bootc-deployment) and
 reached. Both work for a filtered VM and a filtered container alike, and
 both need root or the workload's user. [Reading a
 filter](manual/06-networking.md#reading-a-filter) explains them.
-`suggest` and `rules` print the rules to add. The commands are moathut's,
+`suggest` and `review` print the rules to add. The commands are moathut's,
 as moatery's [INTERFACE](https://github.com/BenSmith/moatery/blob/main/docs/INTERFACE.md)
-lists them, but `suggest` and `rules` write nothing: the TOML is yours.
+lists them, but `suggest` and `review` write nothing: the TOML is yours.
 
 ### `explain`
 
@@ -1273,13 +1273,13 @@ blank `--reason`.
 
 [↑ top](#workloadctl-command-reference)
 
-### `rules`
+### `review`
 
 Draft egress rules from a workload's record, in an editor, as moathut's
-`rules` drafts a hut's, and print their TOML.
+`review` drafts a hut's, and print their TOML.
 
 ```
-sudo workloadctl rules <workload> [HOST] [--since WHEN] [--editor CMD]
+sudo workloadctl review <workload> [HOST] [--since WHEN] [--editor CMD]
 ```
 
 | Argument | Description |
@@ -1291,7 +1291,7 @@ sudo workloadctl rules <workload> [HOST] [--since WHEN] [--editor CMD]
 The record's requests, grouped by method, host and path, open in the editor
 (run as the user who ran `sudo`, as `edit` runs it), one line each with what
 the rules decide and the rule that decided it. Change a line's action, or
-widen its host to `*.SUFFIX` or its path to `PREFIX/*`, and save. `rules`
+widen its host to `*.SUFFIX` or its path to `PREFIX/*`, and save. `review`
 then prints how the edited rules would decide the recorded requests
 differently, and the tables to add with `edit`, as `suggest` prints them; a
 new splice comes with an empty `reason` to fill in, which validate requires.

@@ -1,8 +1,8 @@
 """
-cmd_rule_writes — `suggest` and `rules`: the [[network.rule]] tables an
+cmd_rule_writes — `suggest` and `review`: the [[network.rule]] tables an
 allow, a block, a splice, or an edited draft of the egress record would
-add, as moathut's `allow`, `block`, `splice` and `rules` write them into
-a hut's policy.
+add, as moathut's `rule allow`, `rule block`, `rule splice` and `review`
+write them into a hut's policy.
 
 Both print TOML and write nothing: the TOML is the operator's, comments
 and all, and `edit` is how it changes (a change to the rules alone is
@@ -40,7 +40,7 @@ def wording(name: str) -> Wording:
         edit_policy=f"workloadctl edit {name}",
         write_rule=f"workloadctl suggest {name}",
         keyed_rule=f"workloadctl suggest {name} HOST --credential ID",
-        one_host=f"workloadctl rules {name} HOST")
+        one_host=f"workloadctl review {name} HOST")
 
 
 def _section(config) -> tuple[str, dict]:
@@ -157,8 +157,8 @@ def _print(name: str, found: dict, json_mode: bool, replayed=None) -> None:
 # ---------------------------------------------------------------------------
 
 def add_suggest_arguments(parser: argparse.ArgumentParser) -> None:
-    """moathut's `allow`, `block` and `splice` flags, with --block and
-    --splice for the action."""
+    """moathut's `rule allow`, `rule block` and `rule splice` flags, with
+    --block and --splice for the action."""
     parser.add_argument("workload", help="Workload name")
     parser.add_argument("host", metavar="HOST",
                         help="The host: a name, or for --block or --splice "
@@ -269,11 +269,11 @@ def cmd_suggest(args, manager):
 
 
 # ---------------------------------------------------------------------------
-# rules
+# review
 # ---------------------------------------------------------------------------
 
-def add_rules_arguments(parser: argparse.ArgumentParser) -> None:
-    """moathut's `rules` arguments."""
+def add_review_arguments(parser: argparse.ArgumentParser) -> None:
+    """moathut's `review` arguments."""
     parser.add_argument("workload", help="Workload name")
     parser.add_argument("host", nargs="?", metavar="HOST",
                         help="only the requests to this host, or a *.SUFFIX "
@@ -294,7 +294,7 @@ def _ask_again() -> bool:
         return False
 
 
-def cmd_rules(args, manager):
+def cmd_review(args, manager):
     """The workload's egress record as a draft of rules, opened in the
     editor; then what the edited draft would change, and its TOML."""
     name = str(args.workload)

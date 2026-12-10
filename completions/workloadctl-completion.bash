@@ -5,7 +5,7 @@ _workload_ctl_completion() {
     local cur prev words cword
     _init_completion || return
 
-    local commands="backup build bundle catalog cleanup clone cp create diagnose disable doctor drift duplicate edit egress enable exec explain health images incant info init install list logs pcap reboot recreate restart restore rollback rules secret shell start stats status stop suggest update validate"
+    local commands="backup build bundle catalog cleanup clone cp create diagnose disable doctor drift duplicate edit egress enable exec explain health images incant info init install list logs pcap reboot recreate restart restore review rollback secret shell start stats status stop suggest update validate"
     local workload_dir="/etc/workloads.d"
     local credstore_dir="/etc/credstore.encrypted"
     local bundles_dir="/usr/share/workloadctl/workloads"
@@ -170,7 +170,7 @@ _workload_ctl_completion() {
             fi
             return 0
             ;;
-        rules)
+        review)
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--since --editor" -- "$cur") )
             elif [[ $cword -eq 2 ]]; then

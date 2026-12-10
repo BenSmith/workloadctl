@@ -17,9 +17,9 @@ from cmd_edit import cmd_edit
 from cmd_egress import add_arguments as egress_arguments, cmd_egress
 from cmd_explain import add_arguments as explain_arguments, cmd_explain
 from edit_as_user import add_editor_argument
-from cmd_rule_writes import (add_rules_arguments as rules_arguments,
+from cmd_rule_writes import (add_review_arguments as review_arguments,
                              add_suggest_arguments as suggest_arguments,
-                             cmd_rules, cmd_suggest)
+                             cmd_review, cmd_suggest)
 from cmd_validate import cmd_validate
 from cmd_bundle import cmd_bundle
 from cmd_catalog import cmd_catalog, cmd_duplicate, cmd_init, cmd_install
@@ -215,19 +215,20 @@ def build_parser() -> argparse.ArgumentParser:
     explain_parser.set_defaults(func=cmd_explain)
     explain_arguments(explain_parser)
 
-    # suggest and rules — the [[network.rule]] tables an allow, a block or an
-    # edited draft of the record would add, as moathut's allow, block and
-    # rules write them. They print TOML for `edit`; nothing is written.
+    # suggest and review — the [[network.rule]] tables an allow, a block or
+    # an edited draft of the record would add, as moathut's rule allow, rule
+    # block and review write them. They print TOML for `edit`; nothing is
+    # written.
     suggest_parser = subparsers.add_parser(
         "suggest", help="Print the TOML rule that allows or blocks a host")
     suggest_parser.set_defaults(func=cmd_suggest)
     suggest_arguments(suggest_parser)
-    rules_parser = subparsers.add_parser(
-        "rules", help="Draft rules from a workload's egress record, in "
-                      "an editor, and print their TOML")
-    rules_parser.set_defaults(func=cmd_rules)
-    rules_arguments(rules_parser)
-    add_editor_argument(rules_parser)
+    review_parser = subparsers.add_parser(
+        "review", help="Draft rules from a workload's egress record, in "
+                       "an editor, and print their TOML")
+    review_parser.set_defaults(func=cmd_review)
+    review_arguments(review_parser)
+    add_editor_argument(review_parser)
 
     enable_parser = subparsers.add_parser("enable", help="Enable and start a workload",
                                           parents=[mutating])

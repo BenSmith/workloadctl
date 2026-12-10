@@ -1013,20 +1013,20 @@ the running inspector holds; `diagnose` checks whether it holds the
 policy on disk. `--json` prints the report
 as JSON.
 
-### Writing a rule: `suggest` and `rules`
+### Writing a rule: `suggest` and `review`
 
 ```bash
 sudo workloadctl suggest myvm api.example.com --method POST --path '/v1/*'
 sudo workloadctl suggest myvm ads.example.com --block --status 404
-sudo workloadctl rules myvm --since 7d            # draft rules from the record
-sudo workloadctl rules myvm '*.github.com'        # only those hosts' requests
+sudo workloadctl review myvm --since 7d           # draft rules from the record
+sudo workloadctl review myvm '*.github.com'       # only those hosts' requests
 ```
 
 Both print the `[[vm.network.rule]]` (or `[[network.rule]]`) tables to add,
 and write nothing: you paste them in with `workloadctl edit`, which applies
 a change to the rules alone at once by restarting only the inspector's listener. `suggest`
-is the rule you already know you want, with moathut's `allow` and `block`
-flags. `rules` starts from what the workload did: the record's requests,
+is the rule you already know you want, with moathut's `rule allow` and
+`rule block` flags. `review` starts from what the workload did: the record's requests,
 grouped by method, host and path, open in your editor with what the rules
 decide of each. Change a line's action, or widen its host or path, save,
 and it prints which recorded requests the new rules would decide
