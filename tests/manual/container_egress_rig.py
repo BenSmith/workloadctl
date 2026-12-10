@@ -1703,7 +1703,7 @@ def check_reporting():
     DESIGN, because that half is what a stale premise gets wrong.
 
     ALL SEVEN ARE ROUTED NOW. `egress`, `doctor`, the exporter and `diagnose`
-    went first; `rules`, `drift` and `pcap` followed once
+    went first; `explain`, `drift` and `pcap` followed once
     the container renderer was wired to them. The three late ones were measured
     gaps here for exactly as long as they were unrouted, which is why this
     section reads as it does: a gap row records what an operator meets without
@@ -1711,7 +1711,7 @@ def check_reporting():
     right answer to assert.
 
     Each of the three has a CONTROL on the uninspected workload, because every
-    one of them has a plausible wrong answer that looks like success. `rules`
+    one of them has a plausible wrong answer that looks like success. `explain`
     can render the VM document for a container (right shape, wrong `tls`);
     `drift` can report no drift because it compared nothing; `pcap` can print a
     vantage line that is simply the old sentence. A single green row on the
@@ -1747,7 +1747,7 @@ def check_reporting():
            f'workload="{FILTERED}"' in text and "inspect" in text,
            "no drop file" if not text else f"{len(text.splitlines())} lines")
 
-    # --- `rules` renders a container's policy document ---
+    # --- `explain` renders a container's policy document ---
     #
     # HISTORY, because this row has been wrong twice and green both times.
     # First it pinned "no inspected egress" -- the sentence an UNINSPECTED
@@ -1756,9 +1756,9 @@ def check_reporting():
     # it pinned the container-specific refusal, which was correct while the
     # renderer was VM-only. Now the renderer is routed and the answer is the
     # document itself.
-    p = cli("rules", FILTERED)
+    p = cli("explain", FILTERED)
     out = (p.stdout + p.stderr)
-    record("`rules` renders an inspected container's document",
+    record("`explain` renders an inspected container's document",
            p.returncode == 0 and "no inspected egress" not in out
            and ALLOWED in out,
            f"rc={p.returncode} " + " ".join(out.split())[:80])
@@ -1773,7 +1773,7 @@ def check_reporting():
     # the container ladder correctly says for a workload WITH a
     # [[network.rule]] that allows. The row failed against a correct product.
     #
-    # It was also asking the wrong origin. For a started workload `rules`
+    # It was also asking the wrong origin. For a started workload `explain`
     # prefers the document ON DISK, which the inspector wrote; no renderer in
     # the CLI is involved. The renderer split only decides the "config" origin
     # -- a workload that has not started -- so that is what this deploys: a
@@ -1784,7 +1784,7 @@ def check_reporting():
     probe_dir = WORKLOAD_DIR / probe
     try:
         write_config(probe, toml_for(Arm(probe, 2)))
-        p = cli("rules", probe, "--json")
+        p = cli("explain", probe, "--json")
         mode, origin, ok = None, None, False
         if p.returncode == 0:
             try:
@@ -1794,7 +1794,7 @@ def check_reporting():
                 ok = origin == "config" and mode == "splice"
             except (json.JSONDecodeError, AttributeError):
                 mode = "not JSON"
-        record("`rules` renders an unstarted container with the CONTAINER "
+        record("`explain` renders an unstarted container with the CONTAINER "
                "renderer", ok,
                f"origin={origin!r} tls={mode!r} "
                f"(want 'config'/'splice'; the VM default is 'inspect')")
@@ -1805,10 +1805,10 @@ def check_reporting():
         shutil.rmtree(probe_dir, ignore_errors=True)
 
     # The control. An uninspected container must still be refused, or the row
-    # above is satisfied by a `rules` that renders anything for anybody.
-    p = cli("rules", OPEN)
+    # above is satisfied by an `explain` that renders anything for anybody.
+    p = cli("explain", OPEN)
     out = (p.stdout + p.stderr)
-    record("control: `rules` still refuses an UNinspected container",
+    record("control: `explain` still refuses an UNinspected container",
            p.returncode != 0 and "no inspected egress" in out,
            f"rc={p.returncode} " + " ".join(out.split())[:70])
 

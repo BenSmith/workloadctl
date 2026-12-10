@@ -534,7 +534,7 @@ claims only a host settles:
   refused one and insists the figures changed.
 
 **The policy is two entries over one host, and both state both keys.** Two
-entries are the point — they union, neither overrides the other, and `rules`
+entries are the point — they union, neither overrides the other, and `explain`
 has to print both against the one name, which is the composition rule the
 report exists to make visible. Both entries state `methods` *and* `paths`
 because `validate` refuses overlapping entries that omit one: an omitted key
@@ -612,12 +612,14 @@ being pointed at your LAN. Without `CEG_LAN_HOST`, and if that host does not
 answer on port 80 from the machine running the rig, this section **skips**: a
 probe against an unreachable target fails identically to a working drop.
 
-**One reporting surface is asserted to REFUSE; two more are measured, not
-asserted.** `rules` is VM-only pending the container document renderer and its
-refusal names the trigger, which is the shape a VM-only surface should have.
-`drift` and `pcap` are merely *unrouted*, which is not the same as declining —
-whatever they do, an operator meets it, so the rig records it rather than
-guessing. `diagnose` gives a filtered container an inspector line like a VM's.
+**The reporting surfaces are asserted, each with a control.** `explain` renders
+an inspected container's document — the one on disk for a started workload, the
+container renderer's for one not started (`tls` `splice`, where the VM
+renderer's default would say `inspect`) — and refuses an uninspected one.
+`drift` detects a stale container document and reports none after a fresh
+start; `pcap -D` tells an inspected container its capture is redirected, and an
+uninspected one keeps the original promise. `diagnose` is measured, not
+asserted: it gives a filtered container an inspector line like a VM's.
 
 ### Cross-workload inspector reachability
 

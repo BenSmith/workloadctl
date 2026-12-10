@@ -27,7 +27,7 @@ Concretely, the three things only a host answers:
     split is driven rather than assumed.
 
 WHY ITS OWN GUEST rather than reusing inspect_rig's. The policy this rig needs
-is not the policy that rig needs: `rules` is only interesting where more than
+is not the policy that rig needs: `explain` is only interesting where more than
 one rule names a host, because which rule decides a request is the one thing
 the report exists to make visible. inspect_rig's arms differ by one table on
 purpose and adding a rule to either would spoil that.
@@ -210,7 +210,7 @@ def toml_for(arm):
         'path = "*"',
         'action = "allow"',
         "",
-        # Two rules over one host, which is the whole point: `rules` has to
+        # Two rules over one host, which is the whole point: `explain` has to
         # print both against the one name. One rule would be
         # indistinguishable from a report that simply echoed the file.
         "[[vm.network.rule]]",
@@ -330,7 +330,7 @@ def drive_traffic():
     # host is dialled and fails at the upstream (502); a host no rule names
     # never gets that far and is blocked by `default` (403). One code each way is
     # the whole of what separates "admitted, then broke" from "never admitted",
-    # and it is the distinction an operator brings `rules` to answer.
+    # and it is the distinction an operator brings `explain` to answer.
     record("a GOVERNED host is admitted — it reaches the dial and fails there, "
            "while an UNLISTED one is refused before it",
            codes.get("governed-permitted") == "502"
@@ -370,14 +370,14 @@ def refuse_one_record():
         run(["chattr", "-i", str(RECORD)], check=False)
 
 
-# --- rules ---------------------------------------------------------------
+# --- explain -------------------------------------------------------------
 
-def rules_checks():
-    say("== rules, against the document the listener wrote ==")
+def explain_checks():
+    say("== explain, against the document the listener wrote ==")
 
     p = cli("explain", NAME, ALLOWED)
     out = p.stdout
-    record("rules reads the document on DISK, not a re-render of the TOML",
+    record("explain reads the document on DISK, not a re-render of the TOML",
            "/run/workload-vm/" in out and "has not started this boot" not in out,
            # The branch no off-host test can take: every unit test falls back to
            # "config" because there is no /run file to prefer.
@@ -738,7 +738,7 @@ def main():
         if not args.no_deploy:
             deploy()
         drive_traffic()
-        rules_checks()
+        explain_checks()
         figs = doctor_figures()
         exporter_checks(figs)
         selinux(since)

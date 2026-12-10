@@ -150,9 +150,7 @@ class TestSubstrateClaimsInHelp(unittest.TestCase):
 
     Pinned on the HELP LINE, not on prose: it is the sentence argparse puts in
     front of every operator, it is derived from the source rather than
-    restated, and it is what a later substrate-widening would forget. `rules`
-    is deliberately not checked -- it IS VM-only, by decision, and its
-    help is correct in saying so.
+    restated, and it is what a later substrate-widening would forget.
     """
 
     def test_the_egress_help_line_does_not_claim_vm_only(self):

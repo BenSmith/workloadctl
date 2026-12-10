@@ -130,7 +130,7 @@ def report(name, since, timeout=300):
     while time.monotonic() < deadline:
         out = run(["journalctl", "--since", f"@{since}", "-o", "cat",
                    "--no-pager", "-g", f"^{MARK}"]).stdout
-        lines = [l for l in out.splitlines() if l.startswith(MARK)]
+        lines = [ln for ln in out.splitlines() if ln.startswith(MARK)]
         if lines:
             return json.loads(lines[-1][len(MARK):])
         time.sleep(3)
@@ -144,9 +144,9 @@ def denials(offset):
     with open(AUDIT, "rb") as f:
         f.seek(offset)
         text = f.read().decode(errors="replace")
-    return [l for l in text.splitlines()
-            if "avc:" in l and "denied" in l
-            and ("container_" in l or ":wl_" in l)]
+    return [ln for ln in text.splitlines()
+            if "avc:" in ln and "denied" in ln
+            and ("container_" in ln or ":wl_" in ln)]
 
 
 def exec_paths(unit, prop):
