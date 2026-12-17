@@ -68,6 +68,12 @@ GF_USERS_ALLOW_SIGN_UP = "false"
 GF_AUTH_ANONYMOUS_ENABLED = "false"
 GF_ANALYTICS_REPORTING_ENABLED = "false"
 GF_ANALYTICS_CHECK_FOR_UPDATES = "false"
+# Grafana's datasource plugins (Loki, Prometheus, Tempo, ...) ship in the
+# image's plugins-bundled directory, which the workload user cannot write.
+# Auto-update unloads a plugin before replacing it, the delete then fails
+# with EACCES, and the datasource stays gone until restart. Plugins update
+# with the image, through `workloadctl update`.
+GF_PLUGINS_PREINSTALL_AUTO_UPDATE = "false"
 
 # Retention caps — keep disk usage bounded. Tune to your data volume.
 # Prometheus: 30 days, 10 GiB cap on the local TSDB.

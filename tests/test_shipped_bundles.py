@@ -275,6 +275,18 @@ class TestOtelLgtmRunsUnprivileged(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertRegex(unit, rf'--volume "[^"]+":"{target}"')
 
+    def test_grafana_does_not_update_its_bundled_plugins(self):
+        """Grafana's datasource plugins are in the image, read-only to the
+        workload user. Auto-update unloads one, fails to delete its files,
+        and leaves Loki, Prometheus and Tempo missing from Grafana."""
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = Path(tmp) / "svc"
+            svc.mkdir()
+            generate_all(svc)
+            unit = (svc / "workload-otel-lgtm.service").read_text()
+        self.assertRegex(
+            unit, r'GF_PLUGINS_PREINSTALL_AUTO_UPDATE="?false"?(\s|$)')
+
 
 class TestAlloyKeepsItsJournalPosition(unittest.TestCase):
     """alloy runs with --rm and keeps loki.source.journal's position under
