@@ -288,6 +288,49 @@ class TestOtelLgtmRunsUnprivileged(unittest.TestCase):
             unit, r'GF_PLUGINS_PREINSTALL_AUTO_UPDATE="?false"?(\s|$)')
 
 
+class TestPastaStartsAfterTheHostHasAnAddress(unittest.TestCase):
+    """pasta copies the host's address at start and maps
+    host.containers.internal to it. Started before the host has one, it
+    falls back to link-local, and host.containers.internal reaches nothing
+    until the next start: alloy's scrape of the GPU exporter fails from
+    boot. The unit that starts the network (the container in single mode,
+    the pod or bridge-network head otherwise) waits for
+    network-online.target; host-network workloads take nothing from the
+    host's address and don't wait."""
+
+    WAITS = {
+        "alloy": "workload-alloy.service",
+        "example-multi-container":
+            "workload-example-multi-container-net.service",
+    }
+    DOES_NOT_WAIT = {
+        "caddy": "workload-caddy.service",
+    }
+
+    @staticmethod
+    def _deps(unit_text, key):
+        return " ".join(
+            line.split("=", 1)[1] for line in unit_text.splitlines()
+            if line.startswith(f"{key}="))
+
+    def test_the_unit_that_starts_the_network_waits_for_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = Path(tmp) / "svc"
+            svc.mkdir()
+            generate_all(svc)
+            units = {f: (svc / f).read_text()
+                     for f in (*self.WAITS.values(),
+                               *self.DOES_NOT_WAIT.values())}
+        for name, unit in self.WAITS.items():
+            for key in ("Wants", "After"):
+                with self.subTest(workload=name, key=key):
+                    self.assertIn("network-online.target",
+                                  self._deps(units[unit], key).split())
+        for name, unit in self.DOES_NOT_WAIT.items():
+            with self.subTest(workload=name):
+                self.assertNotIn("network-online.target", units[unit])
+
+
 class TestAlloyKeepsItsJournalPosition(unittest.TestCase):
     """alloy runs with --rm and keeps loki.source.journal's position under
     --storage.path. In the container's own layer the position goes with each

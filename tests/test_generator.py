@@ -693,6 +693,33 @@ class TestGeneratorMultiContainer(unittest.TestCase):
         # `systemctl is-active workload-<n>.service` then reflects container failures.
         self.assertIn("Requires=workload-stack-a.service workload-stack-b.service", umbrella)
 
+    def test_a_pasta_pod_starts_after_the_host_has_an_address(self):
+        """The pod's pasta copies the host's address when it starts; the
+        pod head waits for network-online.target. A host-network pod takes
+        nothing from it and doesn't wait."""
+        for mode, waits in (("pasta", True), ("host", False)):
+            name = f"pod{mode}"
+            write_config(self.config_dir, name, f"""\
+                [workload]
+                name = "{name}"
+
+                [network]
+                mode = "{mode}"
+
+                [[containers]]
+                name = "a"
+                [containers.container]
+                image = "img-a"
+            """)
+        r = self.run_gen()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for mode, waits in (("pasta", True), ("host", False)):
+            pod = (Path(self.services_dir)
+                   / f"workload-pod{mode}-pod.service").read_text()
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    "Wants=network-online.target" in pod, waits, pod)
+
 
 class TestDefaultUser(unittest.TestCase):
     """A container that names no user is given its keep-id user, in every

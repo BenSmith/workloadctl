@@ -51,9 +51,29 @@ def container_egress_exec(svc, name: str) -> None:
             f"-+/usr/libexec/workloadctl/workload-container-filter down {dq(name)}")
 
 
+def needs_host_address(workload) -> bool:
+    """Whether the workload's network must start after the host has an address.
+
+    pasta copies the host's address and routes into the namespace when it
+    starts, and maps host.containers.internal to that address. Started
+    before the host has one, it falls back to a link-local address, and
+    host.containers.internal reaches nothing until the next start, while
+    outbound connections still work. A rootless bridge network runs in
+    pasta too; only host and none take nothing from the host.
+    network.target is not enough: it means network management has started.
+    """
+    mode = workload.get("network", {}).get("mode", "pasta")
+    return mode.split(":", 1)[0] not in ("host", "none")
+
+
+def wait_for_host_address(u) -> None:
+    u.add("Wants", "network-online.target")
+    u.add("After", "network-online.target")
+
+
 def _head_unit(name, user_name, uid, slice_name, header_comment, description,
                 create_cmd, rm_cmd, uses_inspect=False, uses_credentials=False,
-                uses_resolve=False, cdi=False):
+                uses_resolve=False, cdi=False, host_address=False):
     """Shared skeleton for the pod-create and bridge-network-create head units.
 
     Both are single-command oneshot services that run before any member
@@ -93,6 +113,8 @@ def _head_unit(name, user_name, uid, slice_name, header_comment, description,
     u.set("Description", description)
     u.set("Requires", f"workload-{name}-setup.service")
     u.set("After", f"network.target workload-{name}-setup.service")
+    if host_address:
+        wait_for_host_address(u)
     # PartOf the umbrella so `systemctl stop` (and workloadctl disable)
     # tears this down too -- otherwise this oneshot lingers active(exited)
     # and a later re-enable never re-runs the create command.
@@ -215,6 +237,7 @@ def generate_pod_service(workload, user_name, uid, cdi=False):
         uses_credentials=container_uses_credentials(workload),
         uses_resolve=container_uses_resolve(workload),
         cdi=cdi,
+        host_address=needs_host_address(workload),
     )
 
 
@@ -238,6 +261,7 @@ def generate_net_service(workload, user_name, uid, cdi=False):
         uses_credentials=container_uses_credentials(workload),
         uses_resolve=container_uses_resolve(workload),
         cdi=cdi,
+        host_address=True,
     )
 
 

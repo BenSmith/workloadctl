@@ -39,7 +39,7 @@ from image_fetch import START_TIMEOUT_SEC
 from gen_container_heads import (
     cdi_subid_guard, container_egress_exec, generate_pod_service,
     generate_net_service,
-    generate_umbrella_service,
+    generate_umbrella_service, needs_host_address, wait_for_host_address,
 )
 from unit_file import Unit
 from validation import VALID_SYSTEMD_MODES
@@ -58,6 +58,8 @@ def _unit_deps(u, workload, mode, unit_description, setup_service, pod_service,
     if mode == "single":
         u.add("Requires", setup_service)
         u.add("After", f"network.target {setup_service}")
+        if needs_host_address(workload):
+            wait_for_host_address(u)
     else:
         # pod mode binds to the pod-create service; bridge mode to the
         # network-create service.
